@@ -4,6 +4,7 @@ import { api } from '../../lib/api';
 import { designFromProposal, money, shortDate, type ProposalDetail } from '../../lib/market';
 import { Alert, Button, Card, Field, inputClass, useAsync } from '../account/ui';
 import { ProposalSummary } from '../studio/ProposalSummary';
+import { ProjectChat } from './ProjectChat';
 import { MarketPage, ProposalBadge } from './StatusBadge';
 
 interface Props {
@@ -105,6 +106,15 @@ export const ProposalReview: React.FC<Props> = ({ proposalId, onBack, onRevise, 
             )}
           </Card>
         </div>
+
+        {p.viewer !== 'admin' && (
+          <ProjectChat
+            briefId={p.brief_id}
+            designerId={p.viewer === 'owner' ? p.designer_id : undefined}
+            title={p.viewer === 'owner' ? `Chat with ${p.studio_name ?? p.designer_name}` : `Chat with ${p.shop_name}`}
+            emptyText="Ask questions or agree changes here. Voice notes are transcribed automatically."
+          />
+        )}
 
         <ProposalSummary config={p.space_config} design={design} />
       </div>

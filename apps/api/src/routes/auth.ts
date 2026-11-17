@@ -17,6 +17,7 @@ import {
   verifyPassword,
 } from '../auth/crypto';
 import { designerStanding } from '../auth/access';
+import { googleEnabled } from './google';
 import { confirmEmailCode, maskEmail, sendEmailVerification } from '../auth/emailCodes';
 import { rateLimit } from '../auth/rateLimit';
 import { endAllSessions, endSession, requireUser, requireVerifiedUser, startSession } from '../auth/session';
@@ -46,7 +47,9 @@ auth.get('/me', async (req, res) => {
   const { rows } = await query(
     `SELECT u.id, u.email, u.display_name, u.role, u.phone, u.email_verified_at, u.totp_enabled_at,
             (SELECT count(*)::int FROM recovery_codes r WHERE r.user_id = u.id AND r.used_at IS NULL) AS recovery_codes_left,
-            dp.verification_status AS designer_status
+            dp.verification_status AS designer_status, u.password_hash IS NOT NULL AS has_password, u.google_sub IS NOT NULL AS google_linked,
+            CASE u.role WHEN 'retailer' THEN EXISTS (SELECT 1 FROM retailer_profiles r WHERE r.user_id = u.id)
+                        WHEN 'designer' THEN dp.user_id IS NOT NULL ELSE true END AS profile_complete
        FROM users u LEFT JOIN designer_profiles dp ON dp.user_id = u.id
       WHERE u.id = $1`,
     [req.user.id]
@@ -64,8 +67,15 @@ auth.get('/me', async (req, res) => {
       recoveryCodesLeft: u.recovery_codes_left,
       designerStatus: u.designer_status ?? null,
       designerStanding: u.role === 'designer' ? await designerStanding(u.id) : null,
+      profileComplete: u.profile_complete,
+      hasPassword: u.has_password,
+      googleLinked: u.google_linked,
     },
   });
+});
+
+auth.get('/providers', (_req, res) => {
+  res.json({ google: googleEnabled() });
 });
 
 // ---------------------------------------------------------------- email confirmation (after signup)
@@ -196,7 +206,7 @@ auth.post('/password/forgot', async (req, res) => {
   rateLimit(`forgot-ip:${ip(req)}`, 10, 60 * 60_000);
   rateLimit(`forgot-email:${email}`, 3, 60 * 60_000);
 
-  const { rows } = await query(`SELECT id, email FROM users WHERE lower(email) = $1 AND password_hash IS NOT NULL`, [email]);
+  const { rows } = await query(`SELECT id, email FROM users WHERE lower(email) = $1`, [email]);
   const user = rows[0];
   // Same reply either way, so this can't be used to find out who has an account.
   if (!user) return void res.json(GENERIC_RESET_REPLY);
@@ -311,10 +321,11 @@ auth.post('/totp/enable', async (req, res) => {
 // Turning the authenticator off falls back to email codes; it never removes 2FA.
 auth.post('/totp/disable', async (req, res) => {
   const user = requireVerifiedUser(req);
-  const { password, code } = parse(z.object({ password: z.string().min(1).max(200), code: Code }), req.body);
+  const { password, code } = parse(z.object({ password: z.string().max(200).default(''), code: Code }), req.body);
   rateLimit(`totp-disable:${user.id}`, 5, 15 * 60_000);
   const { rows } = await query(`SELECT password_hash FROM users WHERE id = $1`, [user.id]);
-  if (!rows[0]?.password_hash || !(await verifyPassword(password, rows[0].password_hash))) {
+  // Google-only accounts have no password; the authenticator code alone confirms it's them.
+  if (rows[0]?.password_hash && !(await verifyPassword(password, rows[0].password_hash))) {
     throw new HttpError(400, 'Password is incorrect');
   }
   const ok = /^\d{6}$/.test(code) ? await checkTotp(user.id, code) : await useRecoveryCode(user.id, code);

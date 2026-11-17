@@ -3,6 +3,7 @@ import { ArrowLeft } from 'lucide-react';
 import type { SpaceConfigInput } from '@shopdesign/engine';
 import { DEFAULT_CUSTOM_CONFIG } from '../../data/presets';
 import { api } from '../../lib/api';
+import { dataUrlToBlob, uploadFile } from '../../lib/upload';
 import type { BriefDetail, Shop } from '../../lib/market';
 import { Alert, Button, Card, Field, inputClass, useAsync } from '../account/ui';
 import { SpaceWizard } from '../wizard/SpaceWizard';
@@ -57,8 +58,16 @@ export const BriefEditor: React.FC<{ shopId?: string; briefId?: string; onSaved:
   const save = (publish: boolean) =>
     run(async () => {
       if (!title.trim()) throw new Error('Give the brief a title.');
-      // Floorplan images aren't uploaded yet; don't post a data URL as part of the brief.
-      const spaceConfig = { ...config!, dimensions: { ...config!.dimensions, floorplanImageUrl: null } };
+      // A floorplan picked in the wizard is an inline image; upload it and keep a link instead.
+      let floorplanImageUrl = config!.dimensions.floorplanImageUrl;
+      if (floorplanImageUrl?.startsWith('data:')) {
+        const uploaded = await uploadFile('floorplan', { shopId: targetShopId }, await dataUrlToBlob(floorplanImageUrl), 'floorplan');
+        floorplanImageUrl = uploaded.url;
+        setConfig((c) => (c ? { ...c, dimensions: { ...c.dimensions, floorplanImageUrl } } : c));
+      } else if (floorplanImageUrl && !floorplanImageUrl.startsWith('/api/files/')) {
+        floorplanImageUrl = null;
+      }
+      const spaceConfig = { ...config!, dimensions: { ...config!.dimensions, floorplanImageUrl } };
       const body = { title, goals: goals || undefined, budgetUsd: budget ? Number(budget) : undefined, spaceConfig };
       let id = briefId;
       if (id) {

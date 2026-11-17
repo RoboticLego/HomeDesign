@@ -60,6 +60,11 @@ services:
       PAYPAL_PLAN_PRO: ${PAYPAL_PLAN_PRO:-}
       PLATFORM_COMMISSION_PERCENT: ${PLATFORM_COMMISSION_PERCENT:-10}
       DESIGNER_SUBSCRIPTION_REQUIRED: ${DESIGNER_SUBSCRIPTION_REQUIRED:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      STT_URL: ${STT_URL:-}
+      STT_MODEL: ${STT_MODEL:-Systran/faster-whisper-small}
+      STT_LANGUAGE: ${STT_LANGUAGE:-}
     depends_on:
       db:
         condition: service_healthy
@@ -67,6 +72,20 @@ services:
         condition: service_started
     ports:
       - "4000:4000"
+
+  # Optional local speech-to-text (Whisper) for voice notes, so audio never
+  # leaves our servers. Start with: docker compose --profile stt up -d
+  # then set STT_URL=http://stt:8000 for the api service.
+  stt:
+    image: ghcr.io/speaches-ai/speaches:latest-cpu
+    profiles: ["stt"]
+    restart: unless-stopped
+    environment:
+      WHISPER__MODEL: ${STT_MODEL:-Systran/faster-whisper-small}
+    volumes:
+      - stt-models:/home/ubuntu/.cache/huggingface/hub
+    ports:
+      - "8000:8000"
 
   web:
     build:
@@ -81,3 +100,4 @@ services:
 volumes:
   db-data:
   storage-data:
+  stt-models:

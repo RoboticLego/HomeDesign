@@ -51,12 +51,12 @@ export async function startSession(req: Request, res: Response, userId: string) 
      VALUES ($1, $2, now() + make_interval(days => $3), $4, $5)`,
     [userId, sha256(token), SESSION_DAYS, req.get('user-agent')?.slice(0, 300) ?? null, req.ip ?? null]
   );
-  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=${token}; ${cookieAttrs(SESSION_DAYS * 86400)}`);
+  res.append('Set-Cookie', `${SESSION_COOKIE}=${token}; ${cookieAttrs(SESSION_DAYS * 86400)}`);
 }
 
 export async function endSession(req: Request, res: Response) {
   if (req.sessionId) await query(`DELETE FROM sessions WHERE id = $1`, [req.sessionId]);
-  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; ${cookieAttrs(0)}`);
+  res.append('Set-Cookie', `${SESSION_COOKIE}=; ${cookieAttrs(0)}`);
 }
 
 export async function endAllSessions(userId: string) {
@@ -96,6 +96,11 @@ export async function loadSession(req: Request, _res: Response, next: NextFuncti
  */
 export function csrfGuard(req: Request, _res: Response, next: NextFunction) {
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
+  // Raw file uploads must carry a custom header: browsers only send one from
+  // another site after a CORS preflight, which we never approve.
+  if (req.path === '/files' && req.method === 'POST') {
+    return next(req.get('x-shopdesign-upload') === '1' ? undefined : new HttpError(400, 'Missing upload header'));
+  }
   const hasBody = Number(req.headers['content-length'] ?? 0) > 0 || req.headers['transfer-encoding'];
   if (hasBody && !req.is('application/json')) {
     return next(new HttpError(415, 'Requests must be sent as application/json'));

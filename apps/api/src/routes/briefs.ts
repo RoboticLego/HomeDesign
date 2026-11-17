@@ -8,6 +8,7 @@ import { requireRole, requireVerifiedUser } from '../auth/session';
 import { buildDevicePlan, buildShopDesignPlan, productFromRow } from '../devicePlan';
 import { MerchandisingSchema, RetailOptionsSchema, SensorNodeSchema, ShopLayoutSchema, SpaceConfigSchema } from '../schemas';
 import { HttpError, idParam, parse, uuid } from '../validate';
+import { fileIdFromUrl, shopFiles } from './files';
 
 export const briefs = Router();
 
@@ -21,14 +22,27 @@ const BriefFields = z.object({
   title: z.string().trim().min(1).max(160),
   goals: z.string().trim().max(5000).optional(),
   budgetUsd: z.number().nonnegative().max(100_000_000).optional(),
-  spaceConfig: SpaceConfigSchema,
+  // A brief's floorplan must be an uploaded file, never an inline data URL or outside link.
+  spaceConfig: SpaceConfigSchema.refine(
+    (c) => c.dimensions.floorplanImageUrl === null || fileIdFromUrl(c.dimensions.floorplanImageUrl) !== null,
+    { message: 'Upload the floorplan instead of linking it', path: ['dimensions', 'floorplanImageUrl'] }
+  ),
 });
+
+/** The floorplan must be a file from this brief's shop. */
+async function checkFloorplan(shopId: string, url: string | null) {
+  const id = fileIdFromUrl(url);
+  if (!id) return;
+  const { rowCount } = await query(`SELECT 1 FROM files WHERE id = $1 AND shop_id = $2 AND kind = 'floorplan'`, [id, shopId]);
+  if (!rowCount) throw new HttpError(400, 'Floorplan file not found for this shop');
+}
 
 // ------------------------------------------------------------------ retailer: create & manage
 
 briefs.post('/', async (req, res) => {
   const b = parse(BriefFields.extend({ shopId: uuid, publish: z.boolean().default(false) }), req.body);
   await requireShopOwner(req, b.shopId);
+  await checkFloorplan(b.shopId, b.spaceConfig.dimensions.floorplanImageUrl);
   const { rows } = await query(
     `INSERT INTO briefs (shop_id, title, goals, budget_usd, space_config, status)
      VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
@@ -42,6 +56,7 @@ briefs.patch('/:id', async (req, res) => {
   if (as !== 'owner') throw new HttpError(403, 'Only the shop owner can edit this brief');
   if (!['draft', 'open'].includes(brief.status)) throw new HttpError(409, 'This brief can no longer be edited');
   const b = parse(BriefFields.partial(), req.body);
+  if (b.spaceConfig) await checkFloorplan(brief.shop_id, b.spaceConfig.dimensions.floorplanImageUrl);
   const { rows } = await query(
     `UPDATE briefs SET title = coalesce($2, title), goals = coalesce($3, goals),
             budget_usd = coalesce($4, budget_usd), space_config = coalesce($5, space_config), updated_at = now()
@@ -106,7 +121,13 @@ async function productsFor(shopId: string) {
 // One brief with its shop's catalog — what a designer works from.
 briefs.get('/:id', async (req, res) => {
   const { brief, as, myProposalId } = await loadBriefFor(req, idParam(req));
-  res.json({ ...brief, viewer: as, myProposalId, products: await productsFor(brief.shop_id) });
+  res.json({
+    ...brief,
+    viewer: as,
+    myProposalId,
+    products: await productsFor(brief.shop_id),
+    photos: await shopFiles(brief.shop_id, 'photo'),
+  });
 });
 
 briefs.get('/:id/device-plan', async (req, res) => {

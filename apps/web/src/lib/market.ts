@@ -49,6 +49,7 @@ export interface BriefDetail extends BriefRow {
   viewer: 'owner' | 'designer' | 'admin';
   myProposalId: string | null;
   products: ProductInput[];
+  photos: { id: string; url: string; original_name: string | null }[];
 }
 
 export interface ProposalRow {
@@ -67,6 +68,7 @@ export interface ProposalRow {
 
 export interface ProposalDetail extends ProposalRow {
   brief_id: string;
+  designer_id: string;
   brief_title: string;
   brief_status: BriefStatus;
   shop_name: string;

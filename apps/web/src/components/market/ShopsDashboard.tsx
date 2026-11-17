@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ChevronRight, Plus, Store } from 'lucide-react';
+import { ChevronRight, ImagePlus, Plus, Store, Trash2 } from 'lucide-react';
 import { summarizeCategories, type ProductInput } from '@shopdesign/engine';
 import { api } from '../../lib/api';
+import { uploadFile, type UploadedFile } from '../../lib/upload';
 import { money, shortDate, type BriefRow, type Shop } from '../../lib/market';
 import { Alert, Button, Card, Field, inputClass, useAsync } from '../account/ui';
 import { ProductCatalog } from '../studio/ProductCatalog';
@@ -214,6 +215,8 @@ const ShopPanel: React.FC<{
         )}
       </section>
 
+      <ShopPhotos shopId={shop.id} />
+
       <section aria-labelledby="catalog-h" className="space-y-3">
         <h3 id="catalog-h" className="font-display text-sm font-semibold text-slate-900">Product catalog</h3>
         {saved && !error && <Alert tone="success">{saved}</Alert>}
@@ -221,5 +224,55 @@ const ShopPanel: React.FC<{
         {products === null ? <p className="text-sm text-slate-500">Loading…</p> : <ProductCatalog products={products} categories={categories} onChange={saveCatalog} />}
       </section>
     </div>
+  );
+};
+
+/** Shop photo gallery — designers see these on the brief. */
+const ShopPhotos: React.FC<{ shopId: string }> = ({ shopId }) => {
+  const [photos, setPhotos] = useState<UploadedFile[] | null>(null);
+  const { busy, error, run } = useAsync();
+  useEffect(() => {
+    api<UploadedFile[]>(`/shops/${shopId}/photos`).then(setPhotos).catch(() => setPhotos([]));
+  }, [shopId]);
+
+  const add = (files: FileList | null) =>
+    run(async () => {
+      const list = Array.from(files ?? []).slice(0, 12);
+      const added: UploadedFile[] = [];
+      for (const f of list) added.push(await uploadFile('photo', { shopId }, f, f.name));
+      setPhotos((p) => [...(p ?? []), ...added]);
+    });
+
+  return (
+    <section aria-labelledby="photos-h" className="bg-white border border-slate-200 rounded-xl p-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 id="photos-h" className="font-display text-sm font-semibold text-slate-900">Shop photos</h3>
+          <p className="text-xs text-slate-500">Designers on your briefs see these. PNG, JPEG or WebP, up to 10 MB each.</p>
+        </div>
+        <label className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer focus-within:ring-2 focus-within:ring-blue-600">
+          <ImagePlus className="w-4 h-4" aria-hidden /> {busy ? 'Uploading…' : 'Add photos'}
+          <input type="file" multiple accept="image/png,image/jpeg,image/webp" className="sr-only" disabled={busy} onChange={(e) => { add(e.target.files); e.target.value = ''; }} />
+        </label>
+      </div>
+      {error && <div className="mt-3"><Alert>{error}</Alert></div>}
+      {photos && photos.length > 0 && (
+        <ul className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-3">
+          {photos.map((p, i) => (
+            <li key={p.id} className="relative group">
+              <img src={p.url} alt={p.original_name ?? `Shop photo ${i + 1}`} loading="lazy" className="w-full aspect-[4/3] object-cover rounded-lg border border-slate-200" />
+              <button
+                type="button"
+                aria-label={`Delete ${p.original_name ?? `photo ${i + 1}`}`}
+                onClick={() => run(async () => { await api(`/files/${p.id}`, undefined, 'DELETE'); setPhotos((ps) => ps!.filter((x) => x.id !== p.id)); })}
+                className="absolute top-1.5 right-1.5 p-1.5 rounded-md bg-white/90 text-red-700 opacity-0 group-hover:opacity-100 focus:opacity-100"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 };

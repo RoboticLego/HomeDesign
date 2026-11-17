@@ -5,6 +5,7 @@ import { pool, query } from '../db';
 import { requireShopOwner } from '../auth/access';
 import { requireRole } from '../auth/session';
 import { ProductSchema } from '../schemas';
+import { shopFiles } from './files';
 import { idParam, parse } from '../validate';
 
 // Retailers manage their own shops and product catalogs. Designers read a
@@ -118,4 +119,9 @@ shops.get('/:id/products', async (req, res) => {
   const { shop } = await requireShopOwner(req, idParam(req));
   const { rows } = await query(`SELECT * FROM products WHERE shop_id = $1 ORDER BY category, name`, [shop.id]);
   res.json(rows);
+});
+
+shops.get('/:id/photos', async (req, res) => {
+  const { shop } = await requireShopOwner(req, idParam(req));
+  res.json(await shopFiles(shop.id, 'photo'));
 });

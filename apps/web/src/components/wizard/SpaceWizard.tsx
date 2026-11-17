@@ -312,7 +312,7 @@ export const SpaceWizard: React.FC<SpaceWizardProps> = ({
                     <span>Upload Floorplan PNG / JPG</span>
                     <input
                       type="file"
-                      accept="image/*"
+                      accept="image/png,image/jpeg,image/webp"
                       onChange={handleFloorplanUpload}
                       className="sr-only"
                     />

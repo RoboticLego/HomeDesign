@@ -5,6 +5,7 @@ import { api, type Me } from '../../lib/api';
 import { money, shortDate, type BriefDetail, type BriefRow, type ProposalRow } from '../../lib/market';
 import { Alert, Button, Card } from '../account/ui';
 import { FIXTURE_SHORT, ROLE_LABEL, TEMP_LABEL } from '../studio/retailUi';
+import { ProjectChat } from './ProjectChat';
 import { MarketPage, ProposalBadge } from './StatusBadge';
 
 /** Explains what a designer still needs before the board opens. */
@@ -103,6 +104,22 @@ export const DesignerBrief: React.FC<{
           <Card title="What the retailer wants">
             <p className="text-sm text-slate-800 whitespace-pre-wrap">{b.goals || 'No goals written.'}</p>
           </Card>
+          {(c.dimensions.floorplanImageUrl || b.photos.length > 0) && (
+            <Card title="Floorplan & photos">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                {c.dimensions.floorplanImageUrl && (
+                  <a href={c.dimensions.floorplanImageUrl} target="_blank" rel="noopener noreferrer" className="col-span-2 sm:col-span-3 block">
+                    <img src={c.dimensions.floorplanImageUrl} alt="Shop floorplan" className="w-full max-h-80 object-contain rounded-lg border border-slate-200 bg-slate-50" />
+                  </a>
+                )}
+                {b.photos.map((ph, i) => (
+                  <a key={ph.id} href={ph.url} target="_blank" rel="noopener noreferrer" className="block">
+                    <img src={ph.url} alt={ph.original_name ?? `Shop photo ${i + 1}`} loading="lazy" className="w-full aspect-[4/3] object-cover rounded-lg border border-slate-200" />
+                  </a>
+                ))}
+              </div>
+            </Card>
+          )}
           <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
             <h2 className="px-5 py-3.5 border-b border-slate-200 font-display text-sm font-semibold text-slate-900">Product catalog ({b.products.length} products)</h2>
             {categories.length === 0 ? (
@@ -132,7 +149,12 @@ export const DesignerBrief: React.FC<{
             )}
           </section>
         </div>
-        <aside className="lg:col-span-4">
+        <aside className="lg:col-span-4 space-y-4">
+          <ProjectChat
+            briefId={b.id}
+            title="Ask the retailer"
+            emptyText="Questions about the space or products? Only the retailer sees this conversation."
+          />
           <Card title="The space">
             <dl className="grid grid-cols-2 gap-3 text-sm">
               <div><dt className="text-xs text-slate-500">Budget</dt><dd className="font-medium">{money(b.budget_usd)}</dd></div>
