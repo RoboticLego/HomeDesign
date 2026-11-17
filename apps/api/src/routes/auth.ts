@@ -16,6 +16,7 @@ import {
   sha256,
   verifyPassword,
 } from '../auth/crypto';
+import { designerStanding } from '../auth/access';
 import { confirmEmailCode, maskEmail, sendEmailVerification } from '../auth/emailCodes';
 import { rateLimit } from '../auth/rateLimit';
 import { endAllSessions, endSession, requireUser, requireVerifiedUser, startSession } from '../auth/session';
@@ -62,6 +63,7 @@ auth.get('/me', async (req, res) => {
       totpEnabled: u.totp_enabled_at != null,
       recoveryCodesLeft: u.recovery_codes_left,
       designerStatus: u.designer_status ?? null,
+      designerStanding: u.role === 'designer' ? await designerStanding(u.id) : null,
     },
   });
 });

@@ -14,6 +14,11 @@ interface SpaceWizardProps {
   config: SpaceConfigInput;
   onChangeConfig: (next: SpaceConfigInput) => void;
   onComplete: () => void;
+  /** Reuse inside another page (e.g. the brief editor). */
+  embedded?: boolean;
+  title?: string;
+  subtitle?: string;
+  completeLabel?: string;
 }
 
 const STEPS = [
@@ -55,6 +60,10 @@ export const SpaceWizard: React.FC<SpaceWizardProps> = ({
   config,
   onChangeConfig,
   onComplete,
+  embedded = false,
+  title = 'Space Intake Wizard',
+  subtitle = 'Define physical dimensions, serving targets, RF environment, and interior aesthetic to compute your hardware BOM and Visual4Story scenes.',
+  completeLabel = 'Generate Floorplan & BOM',
 }) => {
   const [step, setStep] = useState(1);
   const previewCalc = useMemo(() => buildCalculationResult(config), [config]);
@@ -98,16 +107,16 @@ export const SpaceWizard: React.FC<SpaceWizardProps> = ({
   };
 
   return (
-    <div className="max-w-[1440px] mx-auto px-6 lg:px-10 py-8 lg:py-10 space-y-8">
+    <div className={embedded ? 'space-y-8' : 'max-w-[1440px] mx-auto px-6 lg:px-10 py-8 lg:py-10 space-y-8'}>
       {/* Header & Step Progress */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 border-b border-slate-200 pb-6">
         <div>
-          <h1 className="font-display text-2xl lg:text-3xl font-bold text-slate-900 tracking-tight">
-            Space Intake Wizard
-          </h1>
-          <p className="text-sm text-slate-600 mt-1">
-            Define physical dimensions, serving targets, RF environment, and interior aesthetic to compute your hardware BOM and Visual4Story scenes.
-          </p>
+          {embedded ? (
+            <h2 className="font-display text-xl font-bold text-slate-900 tracking-tight">{title}</h2>
+          ) : (
+            <h1 className="font-display text-2xl lg:text-3xl font-bold text-slate-900 tracking-tight">{title}</h1>
+          )}
+          <p className="text-sm text-slate-600 mt-1">{subtitle}</p>
         </div>
 
         <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-lg overflow-x-auto">
@@ -706,7 +715,7 @@ export const SpaceWizard: React.FC<SpaceWizardProps> = ({
                 onClick={onComplete}
                 className="inline-flex items-center gap-1.5 px-5 py-2.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors"
               >
-                <span>Generate Floorplan & BOM</span>
+                <span>{completeLabel}</span>
                 <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             )}

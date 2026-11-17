@@ -14,11 +14,13 @@ interface Props {
   products: ProductInput[];
   categories: CategorySummary[];
   onChange: (products: ProductInput[]) => void;
+  /** Read-only (e.g. a designer working from a retailer's brief). */
+  locked?: boolean;
 }
 
 const TEMPLATE = 'sku,name,category,price,monthly units,fixture,best seller,temperature\nSKU-001,Example product,Example category,9.99,120,shelf,yes,ambient\n';
 
-export const ProductCatalog: React.FC<Props> = ({ products, categories, onChange }) => {
+export const ProductCatalog: React.FC<Props> = ({ products, categories, onChange, locked = false }) => {
   const [paste, setPaste] = useState('');
   const [result, setResult] = useState<CsvImportResult | null>(null);
   const [open, setOpen] = useState<string | null>(null);
@@ -47,6 +49,7 @@ export const ProductCatalog: React.FC<Props> = ({ products, categories, onChange
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      {!locked && (
       <section className="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-5 space-y-5">
         <div>
           <h2 className="font-display text-base font-semibold text-slate-900">Import the product catalog</h2>
@@ -124,8 +127,9 @@ export const ProductCatalog: React.FC<Props> = ({ products, categories, onChange
           </button>
         )}
       </section>
+      )}
 
-      <section className="lg:col-span-8 bg-white border border-slate-200 rounded-xl overflow-hidden">
+      <section className={`${locked ? 'lg:col-span-12' : 'lg:col-span-8'} bg-white border border-slate-200 rounded-xl overflow-hidden`}>
         <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="font-display text-base font-semibold text-slate-900">Categories</h2>
           <p className="text-xs text-slate-500 tabular-nums">

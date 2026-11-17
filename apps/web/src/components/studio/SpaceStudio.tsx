@@ -40,6 +40,7 @@ interface SpaceStudioProps {
   onMerchandisingChange: (plan: MerchandisingPlan | null) => void;
   onRetailOptionsChange: (options: Partial<RetailOptions>) => void;
   onRegenerateLayout: () => void;
+  catalogLocked?: boolean;
 }
 
 export const SpaceStudio: React.FC<SpaceStudioProps> = ({
@@ -56,6 +57,7 @@ export const SpaceStudio: React.FC<SpaceStudioProps> = ({
   onMerchandisingChange,
   onRetailOptionsChange,
   onRegenerateLayout,
+  catalogLocked = false,
 }) => {
   const [studioTab, setStudioTab] = useState<StudioTab>(products.length ? 'layout' : 'products');
 
@@ -147,7 +149,7 @@ export const SpaceStudio: React.FC<SpaceStudioProps> = ({
       </div>
 
       {studioTab === 'products' && (
-        <ProductCatalog products={products} categories={design.categories} onChange={onProductsChange} />
+        <ProductCatalog products={products} categories={design.categories} onChange={onProductsChange} locked={catalogLocked} />
       )}
       {studioTab === 'layout' && (
         <LayoutPlanner

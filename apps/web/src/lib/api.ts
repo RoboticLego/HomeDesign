@@ -35,6 +35,13 @@ export interface Me {
   totpEnabled: boolean;
   recoveryCodesLeft: number;
   designerStatus: 'unverified' | 'pending_review' | 'approved' | 'rejected' | null;
+  designerStanding: {
+    approved: boolean;
+    subscribed: boolean;
+    subscriptionRequired: boolean;
+    canWork: boolean;
+    reason: string | null;
+  } | null;
 }
 
 export interface Check {

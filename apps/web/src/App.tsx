@@ -5,6 +5,13 @@ import { BillingPage } from './components/account/BillingPage';
 import { ForgotPasswordPage, LoginPage, ResetPasswordPage } from './components/account/LoginPage';
 import { SignupPage } from './components/account/SignupPage';
 import { api, type Me } from './lib/api';
+import type { BriefDetail, ProposalDetail } from './lib/market';
+import { BriefEditor } from './components/market/BriefEditor';
+import { BriefBoard, DesignerBrief, MyProposals } from './components/market/DesignerPages';
+import { ProposalBar, type ProposalContext } from './components/market/ProposalBar';
+import { ProposalReview } from './components/market/ProposalReview';
+import { RetailerBrief } from './components/market/RetailerBrief';
+import { ShopsDashboard } from './components/market/ShopsDashboard';
 import { PresetsOverview } from './components/PresetsOverview';
 import { AppView, TopBar } from './components/TopBar';
 import { SpaceStudio } from './components/studio/SpaceStudio';
@@ -38,15 +45,32 @@ function initialView(): { view: AppView; resetToken: string | null } {
   if (pathname === '/forgot-password') return { view: 'forgot', resetToken: null };
   if (pathname === '/login') return { view: 'login', resetToken: null };
   if (pathname === '/signup') return { view: 'signup', resetToken: null };
+  if (pathname === '/shops') return { view: 'shops', resetToken: null };
+  if (pathname === '/board') return { view: 'board', resetToken: null };
   return { view: 'overview', resetToken: null };
 }
 
-const MEMBER_VIEWS: AppView[] = ['account', 'billing', 'admin'];
+const MEMBER_VIEWS: AppView[] = [
+  'account', 'billing', 'admin',
+  'shops', 'brief-new', 'brief-edit', 'brief', 'board', 'board-brief', 'my-proposals', 'proposal',
+];
 
 export default function App() {
   const [initial] = useState(initialView);
-  const [activeView, setActiveView] = useState<AppView>(initial.view);
+  const [activeView, setActiveViewRaw] = useState<AppView>(initial.view);
+  // Id of the record a view is about (shop, brief or proposal).
+  const [routeId, setRouteId] = useState<string | null>(null);
   const [me, setMe] = useState<Me | null | undefined>(undefined);
+  const [proposalCtx, setProposalCtx] = useState<ProposalContext | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const nav = (next: AppView, id: string | null = null) => {
+    setActiveViewRaw(next);
+    setRouteId(id);
+    setNotice(null);
+    window.scrollTo(0, 0);
+  };
+  const setActiveView = (next: AppView) => nav(next);
 
   const refreshMe = useCallback(
     () => api<{ user: Me | null }>('/auth/me').then((r) => setMe(r.user)).catch(() => setMe(null)),
@@ -87,6 +111,45 @@ export default function App() {
     setLayoutOverride(null);
     setMerchOverride(null);
     setCustomNodes(undefined);
+  };
+
+  /** Load a brief (and optionally the designer's saved proposal) into the studio. */
+  const openStudioForBrief = async (briefId: string, proposalId?: string) => {
+    const brief = await api<BriefDetail>(`/briefs/${briefId}`);
+    const saved = proposalId ? await api<ProposalDetail>(`/proposals/${proposalId}`) : null;
+    setConfig(brief.space_config);
+    setProducts(brief.products);
+    setLayoutOverride(saved?.layout ?? null);
+    setMerchOverride(saved?.merchandising ?? null);
+    setRetailOptions(saved?.retail_options ?? {});
+    setCustomNodes(saved?.device_plan.nodes);
+    setProposalCtx({
+      briefId,
+      briefTitle: brief.title,
+      proposalId: saved?.id ?? null,
+      summary: saved?.summary ?? '',
+      quoteUsd: saved?.quote_usd ? String(Number(saved.quote_usd)) : '',
+      briefConfigJson: JSON.stringify(brief.space_config),
+    });
+    nav('studio');
+  };
+
+  const submitProposal = async () => {
+    if (!proposalCtx) return;
+    const body = {
+      summary: proposalCtx.summary,
+      quoteUsd: proposalCtx.quoteUsd ? Number(proposalCtx.quoteUsd) : undefined,
+      layout: design.layout,
+      merchandising: design.merchandising,
+      retailOptions: design.retailOptions,
+      nodes: customNodes,
+    };
+    const saved = proposalCtx.proposalId
+      ? await api<{ id: string }>(`/proposals/${proposalCtx.proposalId}`, body, 'PUT')
+      : await api<{ id: string }>(`/briefs/${proposalCtx.briefId}/proposals`, body);
+    setProposalCtx(null);
+    nav('proposal', saved.id);
+    setNotice(proposalCtx.proposalId ? 'Your proposal was updated.' : 'Proposal sent. The retailer has been emailed.');
   };
 
   const handleChangeConfig = (next: SpaceConfigInput) => {
@@ -152,12 +215,32 @@ export default function App() {
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
       <TopBar
         activeView={view}
-        onNavigate={setActiveView}
+        onNavigate={(v) => nav(v)}
         me={me ?? null}
         onExportBundle={handleExportBundle}
       />
 
+      {proposalCtx && view === 'studio' && (
+        <ProposalBar
+          ctx={proposalCtx}
+          configChanged={JSON.stringify(config) !== proposalCtx.briefConfigJson}
+          warnings={design.warnings}
+          onChange={setProposalCtx}
+          onSubmit={submitProposal}
+          onLeave={() => {
+            const briefId = proposalCtx.briefId;
+            setProposalCtx(null);
+            nav('board-brief', briefId);
+          }}
+        />
+      )}
+
       <main className="flex-1">
+        {notice && (
+          <div role="status" className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-10 pt-6">
+            <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">{notice}</p>
+          </div>
+        )}
         {view === 'overview' && (
           <PresetsOverview
             activeConfig={config}
@@ -203,6 +286,7 @@ export default function App() {
               setCustomNodes(undefined);
             }}
             onRegenerateLayout={resetLayers}
+            catalogLocked={proposalCtx !== null}
           />
         )}
 
@@ -252,6 +336,56 @@ export default function App() {
         )}
         {me && view === 'billing' && <BillingPage me={me} onAccount={() => setActiveView('account')} />}
         {me?.role === 'admin' && view === 'admin' && <AdminReview />}
+
+        {/* Marketplace: retailers */}
+        {me?.role === 'retailer' && view === 'shops' && (
+          <ShopsDashboard
+            shopId={routeId}
+            onSelectShop={(id) => setRouteId(id)}
+            onNewBrief={(shopId) => nav('brief-new', shopId)}
+            onOpenBrief={(id) => nav('brief', id)}
+          />
+        )}
+        {me?.role === 'retailer' && view === 'brief-new' && routeId && (
+          <BriefEditor shopId={routeId} onSaved={(id) => nav('brief', id)} onBack={() => nav('shops', routeId)} />
+        )}
+        {me?.role === 'retailer' && view === 'brief-edit' && routeId && (
+          <BriefEditor briefId={routeId} onSaved={(id) => nav('brief', id)} onBack={() => nav('brief', routeId)} />
+        )}
+        {me?.role === 'retailer' && view === 'brief' && routeId && (
+          <RetailerBrief
+            briefId={routeId}
+            onBack={() => nav('shops')}
+            onEdit={() => nav('brief-edit', routeId)}
+            onOpenProposal={(id) => nav('proposal', id)}
+          />
+        )}
+
+        {/* Marketplace: designers */}
+        {me?.role === 'designer' && view === 'board' && (
+          <BriefBoard me={me} onOpen={(id) => nav('board-brief', id)} onAccount={() => nav('account')} onBilling={() => nav('billing')} />
+        )}
+        {me?.role === 'designer' && view === 'board-brief' && routeId && (
+          <DesignerBrief
+            briefId={routeId}
+            onBack={() => nav('board')}
+            onDesign={(briefId, proposalId) => openStudioForBrief(briefId, proposalId)}
+            onViewProposal={(id) => nav('proposal', id)}
+          />
+        )}
+        {me?.role === 'designer' && view === 'my-proposals' && (
+          <MyProposals onOpen={(id) => nav('proposal', id)} onBoard={() => nav('board')} />
+        )}
+
+        {me && view === 'proposal' && routeId && (
+          <ProposalReview
+            key={routeId}
+            proposalId={routeId}
+            onBack={(briefId) => (me.role === 'designer' ? nav('my-proposals') : briefId ? nav('brief', briefId) : nav('shops'))}
+            onRevise={(briefId, proposalId) => openStudioForBrief(briefId, proposalId)}
+            onPay={() => nav('billing')}
+          />
+        )}
       </main>
 
       <footer className="border-t border-slate-200 bg-white mt-12">

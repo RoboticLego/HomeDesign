@@ -29,14 +29,19 @@ Accepted designs are installed in the shop and keep running there. Data from the
 1. **Login and roles:** email or OAuth sign-in. Retailers can only manage their own shops, designers only their own proposals, and admins can approve designers.
    - _Done:_ signup for retailers and designers, email confirmation codes, password login with mandatory 2FA (email code or authenticator app + recovery codes), forgot/reset password, sessions.
    - _Done:_ designer verification: Companies House / EU VIES registry lookup, DNS TXT proof of website ownership, email-domain match, and an admin review queue.
-   - _Still to do:_ enforce sessions and ownership on the older shops / briefs / proposals routes; OAuth sign-in.
+   - _Done:_ every marketplace route now checks the session. Retailers only see and change their own shops, catalogs, briefs and the proposals sent to them. Designers need to be verified (and subscribed, once payments are configured) to see the brief board, and only see their own proposals. A shop's street address is shown only to the designer whose proposal is accepted. The open "create any user" endpoint was removed.
+   - _Still to do:_ OAuth sign-in (Google / Microsoft).
 2. **Connect the interface to the API:** retailers save briefs. Designers get a brief board, a brief detail page and a proposal editor that uses the existing floorplan editor.
+   - _Done:_ retailers add shops, import the catalog, and write briefs (title, goals, budget, plus the Space Wizard), save them as drafts and publish.
+   - _Done:_ designers get a brief board and brief pages showing the space and catalog. "Design a proposal" opens the studio pre-filled from the brief with the catalog locked. They send a pitch and design fee from the studio, and can revise or withdraw while the brief is open.
 3. **Retailer dashboard:** my shops, my briefs, the proposals I've received, and accept or reject.
+   - _Done:_ "My shops" lists shops, briefs and the proposals received. The proposal page shows the pitch, fee and all three design layers with the costed parts list. Accept or decline it (with a note), then pay the design fee. Designers and retailers get an email at each step.
 4. **File uploads:** floorplans and shop photos stored in S3 storage.
 5. **Project notes and discussion:** a notes thread on each brief and proposal, where both the retailer and the designer can post.
 6. **Voice notes and speech-to-text** (see below).
 
 **Done when** a real retailer and designer can complete a project from start to finish in the browser, including discussing it with typed and spoken notes.
+- _Status:_ every step except discussion now works in the browser and has been tested with two real accounts: shop → catalog → brief → designer verification → proposal → accept → payment. Items 4–6 (file uploads, notes, voice notes) are next.
 
 ### Voice notes and speech-to-text
 
@@ -88,7 +93,7 @@ Accepted designs are installed in the shop and keep running there. Data from the
 - The API saves proposals with all three layers plus `costs` and `fixture_bom`, and `GET /api/proposals/:id` returns them. `GET /api/briefs/:id/design-draft` gives designers a generated starting point.
 
 **Still to do in Phase 2:**
-- The studio keeps the catalog and layout in the browser only. Connect it to the saved shop catalog and to proposal submission, which depends on the Phase 1 work of connecting the interface to the API.
+- ~~The studio keeps the catalog and layout in the browser only.~~ Done: the studio loads a brief's saved catalog and sends proposals to the API.
 - Fixture prices are indicative; replace them with a supplier price list.
 - Uploaded floorplan images: let designers trace walls and zones over the retailer's real plan instead of the standard template.
 - Measure actual results against the gains assumed in the ROI once shops are live (Phase 5).

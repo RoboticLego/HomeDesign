@@ -4,7 +4,9 @@ import type { Me } from '../lib/api';
 
 export type AppView =
   | 'overview' | 'wizard' | 'studio' | 'bridge'
-  | 'login' | 'signup' | 'forgot' | 'reset' | 'account' | 'billing' | 'admin';
+  | 'login' | 'signup' | 'forgot' | 'reset' | 'account' | 'billing' | 'admin'
+  | 'shops' | 'brief-new' | 'brief-edit' | 'brief'
+  | 'board' | 'board-brief' | 'my-proposals' | 'proposal';
 
 interface TopBarProps {
   activeView: AppView;
@@ -19,14 +21,28 @@ export const TopBar: React.FC<TopBarProps> = ({
   onExportBundle,
   me,
 }) => {
-  const navItems: { id: AppView; label: string }[] = [
-    { id: 'overview', label: 'Overview' },
-    { id: 'wizard', label: 'Space Wizard' },
-    { id: 'studio', label: 'Floorplan & BOM' },
-    { id: 'bridge', label: 'Visual4Story' },
-    ...(me && me.role !== 'admin' ? [{ id: 'billing' as AppView, label: me.role === 'designer' ? 'Plans' : 'Payments' }] : []),
-    ...(me?.role === 'admin' ? [{ id: 'admin' as AppView, label: 'Review' }] : []),
-  ];
+  // Signed-in people get their marketplace pages first; the wizard and
+  // Visual4Story stay reachable from inside the studio.
+  const roleItems: { id: AppView; label: string; also?: AppView[] }[] =
+    me?.role === 'retailer'
+      ? [{ id: 'shops', label: 'My shops', also: ['brief-new', 'brief-edit', 'brief', 'proposal'] }, { id: 'billing', label: 'Payments' }]
+      : me?.role === 'designer'
+        ? [
+            { id: 'board', label: 'Brief board', also: ['board-brief'] },
+            { id: 'my-proposals', label: 'My proposals', also: ['proposal'] },
+            { id: 'billing', label: 'Plans' },
+          ]
+        : me?.role === 'admin'
+          ? [{ id: 'admin', label: 'Review' }]
+          : [];
+  const navItems: { id: AppView; label: string; also?: AppView[] }[] = me
+    ? [...roleItems, { id: 'studio', label: 'Studio', also: ['wizard', 'bridge'] }]
+    : [
+        { id: 'overview', label: 'Overview' },
+        { id: 'wizard', label: 'Space Wizard' },
+        { id: 'studio', label: 'Floorplan & BOM' },
+        { id: 'bridge', label: 'Visual4Story' },
+      ];
 
   return (
     <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-sm border-b border-slate-200">
@@ -44,7 +60,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           className="hidden md:flex items-center gap-7"
         >
           {navItems.map((item) => {
-            const isActive = activeView === item.id;
+            const isActive = activeView === item.id || !!item.also?.includes(activeView);
             return (
               <button
                 key={item.id}
@@ -106,7 +122,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         className="flex md:hidden items-center justify-between gap-2 px-4 py-2 border-t border-slate-100 overflow-x-auto"
       >
         {navItems.map((item) => {
-          const isActive = activeView === item.id;
+          const isActive = activeView === item.id || !!item.also?.includes(activeView);
           return (
             <button
               key={item.id}
