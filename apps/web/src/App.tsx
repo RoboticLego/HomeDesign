@@ -12,11 +12,19 @@ import { Visual4StoryBridge } from './components/studio/Visual4StoryBridge';
 import { SpaceWizard } from './components/wizard/SpaceWizard';
 import { DEFAULT_CUSTOM_CONFIG } from './data/presets';
 import {
-  buildCalculationResult,
+  buildShopDesign,
   generateDockerComposeYaml,
   generateEsphomeYaml,
 } from '@shopdesign/engine';
-import { SensorNode, SpaceConfigInput, SpacePreset } from '@shopdesign/engine';
+import type {
+  MerchandisingPlan,
+  ProductInput,
+  RetailOptions,
+  SensorNode,
+  ShopLayout,
+  SpaceConfigInput,
+  SpacePreset,
+} from '@shopdesign/engine';
 
 // Views reachable by URL (email links and PayPal redirects land on these paths).
 function initialView(): { view: AppView; resetToken: string | null } {
@@ -55,12 +63,35 @@ export default function App() {
     undefined
   );
 
-  const calculationResult = useMemo(
-    () => buildCalculationResult(config, customNodes),
-    [config, customNodes]
+  // Phase 2 layers. null = generated from the catalog; set once the designer edits.
+  const [products, setProducts] = useState<ProductInput[]>([]);
+  const [layoutOverride, setLayoutOverride] = useState<ShopLayout | null>(null);
+  const [merchOverride, setMerchOverride] = useState<MerchandisingPlan | null>(null);
+  const [retailOptions, setRetailOptions] = useState<Partial<RetailOptions>>({});
+
+  const design = useMemo(
+    () =>
+      buildShopDesign({
+        config,
+        products,
+        layout: layoutOverride ?? undefined,
+        merchandising: merchOverride ?? undefined,
+        retailOptions,
+        nodes: customNodes,
+      }),
+    [config, products, layoutOverride, merchOverride, retailOptions, customNodes]
   );
+  const calculationResult = design.devicePlan;
+
+  const resetLayers = () => {
+    setLayoutOverride(null);
+    setMerchOverride(null);
+    setCustomNodes(undefined);
+  };
 
   const handleChangeConfig = (next: SpaceConfigInput) => {
+    // Seating on/off changes the zones, so an edited layout no longer fits.
+    if ((next.dimensions.seatingCapacity > 0) !== (config.dimensions.seatingCapacity > 0)) resetLayers();
     setConfig(next);
     // Recompute auto-placed nodes when structural parameters change
     setCustomNodes(undefined);
@@ -71,17 +102,23 @@ export default function App() {
     targetView: 'studio' | 'wizard'
   ) => {
     setConfig(preset.config);
-    setCustomNodes(undefined);
+    resetLayers();
     setActiveView(targetView);
   };
 
   const handleExportBundle = () => {
     const edgeNodes = calculationResult.nodes.filter(
-      (n) => n.role !== 'mac-mini-hub'
+      (n) => n.role !== 'mac-mini-hub' && n.role !== 'esl-gateway'
     );
     const bundle = {
       exported_at: new Date().toISOString(),
       config,
+      products,
+      layout: design.layout,
+      merchandising: design.merchandising,
+      retail_options: design.retailOptions,
+      fixture_bom: design.fixtureBom,
+      costs: design.costs,
       bom: calculationResult.bomItems,
       mac_mini_spec: calculationResult.macMini,
       roi_estimate: calculationResult.roi,
@@ -146,6 +183,26 @@ export default function App() {
             onResetNodes={() => setCustomNodes(undefined)}
             onEditWizard={() => setActiveView('wizard')}
             onOpenVisual4Story={() => setActiveView('bridge')}
+            design={design}
+            products={products}
+            onProductsChange={(next) => {
+              setProducts(next);
+              resetLayers();
+            }}
+            onLayoutChange={(layout, merch) => {
+              setLayoutOverride(layout);
+              setMerchOverride(merch);
+              setCustomNodes(undefined);
+            }}
+            onMerchandisingChange={(plan) => {
+              setMerchOverride(plan);
+              setCustomNodes(undefined);
+            }}
+            onRetailOptionsChange={(opts) => {
+              setRetailOptions((prev) => ({ ...prev, ...opts }));
+              setCustomNodes(undefined);
+            }}
+            onRegenerateLayout={resetLayers}
           />
         )}
 

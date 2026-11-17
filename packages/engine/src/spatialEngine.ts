@@ -209,9 +209,17 @@ export function generateInitialNodes(config: SpaceConfigInput): SensorNode[] {
   return nodes;
 }
 
+export interface CalculationExtras {
+  /** E-ink shelf labels to cost (one per SKU on a fixture). */
+  eslTagCount?: number;
+  /** Monthly gains from product-driven devices, computed by buildShopDesign. */
+  monthlyRetailGainUsd?: number;
+}
+
 export function buildCalculationResult(
   config: SpaceConfigInput,
-  customNodes?: SensorNode[]
+  customNodes?: SensorNode[],
+  extras: CalculationExtras = {}
 ): CalculationResult {
   const nodes = customNodes ?? generateInitialNodes(config);
   const rfProtocolRule = determineRfProtocol(config);
@@ -306,6 +314,30 @@ export function buildCalculationResult(
     });
   }
 
+  const countRole = (role: SensorNode['role']) => nodes.filter((n) => n.role === role).length;
+  const retailSensors: [SensorNode['role'], Omit<BomLineItem, 'quantity' | 'totalUsd'>][] = [
+    ['chiller-temp', { sku: 'DS18B20-REED-KIT', name: 'Waterproof DS18B20 probe + magnetic door reed switch', category: 'Sensors', unitPriceUsd: 7, notes: 'Cold-chain temperature log & door-left-open alerts' }],
+    ['shelf-weight', { sku: 'LOADCELL-HX711-KIT', name: '4× 20 kg load cells + HX711 amplifier', category: 'Sensors', unitPriceUsd: 14, notes: 'Live stock level on high-value shelves' }],
+    ['people-counter', { sku: 'HLK-LD2450-24G', name: 'HLK-LD2450 24GHz multi-target tracking radar', category: 'Sensors', unitPriceUsd: 13, notes: 'Anonymous shopper positions for footfall heatmaps' }],
+    ['lighting-control', { sku: 'DIM-0-10V-4CH', name: '4-channel 0–10 V dimming interface', category: 'Sensors', unitPriceUsd: 32, notes: 'Zone accent & daylight-linked dimming' }],
+  ];
+  for (const [role, item] of retailSensors) {
+    const qty = countRole(role);
+    if (qty > 0) bomItems.push({ ...item, quantity: qty, totalUsd: +(qty * item.unitPriceUsd).toFixed(2) });
+  }
+  const eslTags = extras.eslTagCount ?? 0;
+  if (eslTags > 0) {
+    bomItems.push({
+      sku: 'ESL-EINK-29',
+      name: '2.9" e-ink shelf price label (OpenEPaperLink-compatible)',
+      category: 'Sensors',
+      quantity: eslTags,
+      unitPriceUsd: 12,
+      totalUsd: +(eslTags * 12).toFixed(2),
+      notes: 'One per SKU on a fixture; prices pushed from the hub',
+    });
+  }
+
   bomItems.push({
     sku: 'ENC-USBC-MOUNT',
     name: `Matte Concealed Enclosure + 5V USB-C PD Injector (${config.design.concealmentPreference})`,
@@ -332,8 +364,9 @@ export function buildCalculationResult(
     : Math.round(config.targets.dailyFootfall * 0.015 * 4.5 * 26);
 
   const monthlyEquipmentAvoidanceUsd = config.intents.equipmentHealth ? 85 : 0;
+  const monthlyRetailGainUsd = Math.round(extras.monthlyRetailGainUsd ?? 0);
   const monthlyTotalBenefitUsd =
-    monthlyEnergySavingsUsd + monthlyTurnoverGainUsd + monthlyEquipmentAvoidanceUsd;
+    monthlyEnergySavingsUsd + monthlyTurnoverGainUsd + monthlyEquipmentAvoidanceUsd + monthlyRetailGainUsd;
 
   const paybackMonths = Math.max(
     1.5,
@@ -346,6 +379,7 @@ export function buildCalculationResult(
     totalCapexUsd,
     monthlyEnergySavingsUsd,
     monthlyTurnoverGainUsd,
+    monthlyRetailGainUsd,
     monthlyTotalBenefitUsd,
     paybackMonths,
   };
@@ -475,6 +509,68 @@ sensor:
     name: "${node.label} Queue Distance"
     address: 0x29
     update_interval: 250ms`
+      : node.role === 'chiller-temp'
+      ? `one_wire:
+  - platform: gpio
+    pin: GPIO18
+
+sensor:
+  - platform: dallas_temp
+    name: "${node.label}"
+    update_interval: 30s
+
+binary_sensor:
+  - platform: gpio
+    pin:
+      number: GPIO19
+      mode: INPUT_PULLUP
+    name: "${node.label} Door Open"
+    device_class: door
+    filters:
+      - delayed_on: 60s   # alert only if left open`
+      : node.role === 'shelf-weight'
+      ? `sensor:
+  - platform: hx711
+    name: "${node.label}"
+    dout_pin: GPIO20
+    clk_pin: GPIO21
+    gain: 128
+    update_interval: 10s
+    unit_of_measurement: g
+    filters:
+      - calibrate_linear:
+          - 0 -> 0          # replace with readings from your calibration weights
+          - 100000 -> 1000`
+      : node.role === 'people-counter'
+      ? `uart:
+  id: ld2450_uart
+  tx_pin: GPIO16
+  rx_pin: GPIO17
+  baud_rate: 256000
+
+ld2450:
+  uart_id: ld2450_uart
+
+sensor:
+  - platform: ld2450
+    target_count:
+      name: "${node.label} People"`
+      : node.role === 'lighting-control'
+      ? `output:
+  - platform: ledc
+    pin: GPIO2
+    id: dim_ch1
+    frequency: 1000Hz
+
+light:
+  - platform: monochromatic
+    output: dim_ch1
+    name: "${node.label}"
+    default_transition_length: 2s`
+      : node.role === 'esl-gateway'
+      ? `# This node runs OpenEPaperLink access-point firmware, not ESPHome.
+# Flash it from https://github.com/OpenEPaperLink/OpenEPaperLink and point
+# its MQTT/HTTP integration at the hub's Home Assistant instance.`
       : `sensor:
   - platform: ct_clamp
     sensor: adc_ct_pin

@@ -2,11 +2,29 @@ import React, { useState } from 'react';
 import { ArrowRight, SlidersHorizontal } from 'lucide-react';
 import {
   CalculationResult,
+  MerchandisingPlan,
+  ProductInput,
+  RetailOptions,
   SensorNode,
+  ShopDesign,
+  ShopLayout,
   SpaceConfigInput,
 } from '@shopdesign/engine';
 import { FloorplanEditor } from './FloorplanEditor';
 import { HardwareBomTable } from './HardwareBomTable';
+import { LayoutPlanner } from './LayoutPlanner';
+import { ProductCatalog } from './ProductCatalog';
+import { ProposalSummary } from './ProposalSummary';
+
+export type StudioTab = 'products' | 'layout' | 'floorplan' | 'bom' | 'proposal';
+
+const TABS: { id: StudioTab; label: string }[] = [
+  { id: 'products', label: 'Products' },
+  { id: 'layout', label: 'Layout & merchandising' },
+  { id: 'floorplan', label: 'Devices' },
+  { id: 'bom', label: 'Device BOM & ROI' },
+  { id: 'proposal', label: 'Proposal' },
+];
 
 interface SpaceStudioProps {
   config: SpaceConfigInput;
@@ -15,6 +33,13 @@ interface SpaceStudioProps {
   onResetNodes: () => void;
   onEditWizard: () => void;
   onOpenVisual4Story: () => void;
+  design: ShopDesign;
+  products: ProductInput[];
+  onProductsChange: (products: ProductInput[]) => void;
+  onLayoutChange: (layout: ShopLayout, merchandising: MerchandisingPlan | null) => void;
+  onMerchandisingChange: (plan: MerchandisingPlan | null) => void;
+  onRetailOptionsChange: (options: Partial<RetailOptions>) => void;
+  onRegenerateLayout: () => void;
 }
 
 export const SpaceStudio: React.FC<SpaceStudioProps> = ({
@@ -24,8 +49,15 @@ export const SpaceStudio: React.FC<SpaceStudioProps> = ({
   onResetNodes,
   onEditWizard,
   onOpenVisual4Story,
+  design,
+  products,
+  onProductsChange,
+  onLayoutChange,
+  onMerchandisingChange,
+  onRetailOptionsChange,
+  onRegenerateLayout,
 }) => {
-  const [studioTab, setStudioTab] = useState<'floorplan' | 'bom'>('floorplan');
+  const [studioTab, setStudioTab] = useState<StudioTab>(products.length ? 'layout' : 'products');
 
   return (
     <div className="max-w-[1440px] mx-auto px-6 lg:px-10 py-8 lg:py-10 space-y-8">
@@ -47,29 +79,23 @@ export const SpaceStudio: React.FC<SpaceStudioProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
-            <button
-              type="button"
-              onClick={() => setStudioTab('floorplan')}
-              className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                studioTab === 'floorplan'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              2D Floorplan Canvas
-            </button>
-            <button
-              type="button"
-              onClick={() => setStudioTab('bom')}
-              className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                studioTab === 'bom'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Live BOM & ROI
-            </button>
+          <div role="tablist" aria-label="Studio views" className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg">
+            {TABS.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={studioTab === t.id}
+                onClick={() => setStudioTab(t.id)}
+                className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                  studioTab === t.id
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
           </div>
 
           <button
@@ -120,17 +146,30 @@ export const SpaceStudio: React.FC<SpaceStudioProps> = ({
         </div>
       </div>
 
-      {studioTab === 'floorplan' ? (
+      {studioTab === 'products' && (
+        <ProductCatalog products={products} categories={design.categories} onChange={onProductsChange} />
+      )}
+      {studioTab === 'layout' && (
+        <LayoutPlanner
+          design={design}
+          onLayoutChange={onLayoutChange}
+          onMerchandisingChange={onMerchandisingChange}
+          onRetailOptionsChange={onRetailOptionsChange}
+          onRegenerate={onRegenerateLayout}
+        />
+      )}
+      {studioTab === 'floorplan' && (
         <FloorplanEditor
           config={config}
           nodes={result.nodes}
           rfProtocol={result.rfProtocolRule.primaryProtocol}
           onUpdateNodes={onUpdateNodes}
           onResetLayout={onResetNodes}
+          layout={design.layout}
         />
-      ) : (
-        <HardwareBomTable config={config} result={result} />
       )}
+      {studioTab === 'bom' && <HardwareBomTable config={config} result={result} />}
+      {studioTab === 'proposal' && <ProposalSummary config={config} design={design} />}
     </div>
   );
 };

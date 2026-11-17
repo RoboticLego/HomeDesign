@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { FIXTURE_TYPES, type FixtureType } from '@shopdesign/engine';
 
 // Runtime mirror of @shopdesign/engine SpaceConfigInput.
 export const SpaceConfigSchema = z.object({
@@ -60,7 +61,10 @@ export const SpaceConfigSchema = z.object({
 export const SensorNodeSchema = z.object({
   id: z.string(),
   label: z.string(),
-  role: z.enum(['zone-mmwave', 'entrance-counter', 'atmosphere-env', 'equipment-ct', 'mac-mini-hub']),
+  role: z.enum([
+    'zone-mmwave', 'entrance-counter', 'atmosphere-env', 'equipment-ct', 'mac-mini-hub',
+    'shelf-weight', 'chiller-temp', 'people-counter', 'lighting-control', 'esl-gateway',
+  ]),
   xPercent: z.number().min(0).max(100),
   yPercent: z.number().min(0).max(100),
   coverageRadiusM: z.number().nonnegative(),
@@ -68,4 +72,66 @@ export const SensorNodeSchema = z.object({
   enclosure: z.string(),
   hardwareStack: z.string(),
   powerDrawW: z.number().nonnegative(),
+});
+
+const Pct = z.number().min(0).max(100);
+
+export const ShopLayoutSchema = z.object({
+  zones: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(60),
+        name: z.string().min(1).max(60),
+        kind: z.enum(['entrance', 'checkout', 'feature', 'destination', 'sales', 'seating', 'service']),
+        x: Pct, y: Pct, w: Pct, h: Pct,
+      })
+    )
+    .max(30),
+  fixtures: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(60),
+        type: z.enum(FIXTURE_TYPES as [FixtureType, ...FixtureType[]]),
+        label: z.string().min(1).max(80),
+        zoneId: z.string().min(1).max(60),
+        x: Pct, y: Pct, w: Pct, h: Pct,
+      })
+    )
+    .max(200),
+  circulation: z.array(z.object({ x: Pct, y: Pct })).max(50),
+});
+
+export const MerchandisingSchema = z.object({
+  assignments: z
+    .array(
+      z.object({
+        category: z.string().min(1).max(80),
+        fixtureId: z.string().min(1).max(60),
+        skuCount: z.number().int().nonnegative().max(10000),
+        reason: z.string().max(300),
+      })
+    )
+    .max(1000),
+  unassigned: z.array(z.string().max(80)).max(500),
+});
+
+export const RetailOptionsSchema = z
+  .object({
+    coldChain: z.boolean(),
+    stockMonitoring: z.boolean(),
+    footfallHeatmap: z.boolean(),
+    lightingControl: z.boolean(),
+    electronicShelfLabels: z.boolean(),
+  })
+  .partial();
+
+export const ProductSchema = z.object({
+  sku: z.string().max(60).optional(),
+  name: z.string().min(1).max(200),
+  category: z.string().min(1).max(80),
+  unitPriceUsd: z.number().nonnegative().max(1_000_000).optional(),
+  monthlyUnits: z.number().int().nonnegative().max(10_000_000).optional(),
+  fixtureNeed: z.string().max(60).optional(),
+  isBestSeller: z.boolean().default(false),
+  temperature: z.enum(['ambient', 'chilled', 'frozen']).optional(),
 });

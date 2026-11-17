@@ -62,20 +62,36 @@ Accepted designs are installed in the shop and keep running there. Data from the
 
 **Later phases:** Gemini summarises notes and pulls key points into the brief (Phase 5). Shop staff can leave voice notes on the on-site hub, which runs Whisper locally, so the audio never leaves the shop (Phase 4/5).
 
-## Phase 2: Shop design depth (about 3–4 weeks)
+## Phase 2: Shop design depth (about 3–4 weeks) — first version done
 
 1. **Product catalog in the brief:** CSV import, categories and fixture needs.
+   - _Done:_ CSV import in the studio (file or paste) with flexible column names, row-level error messages and two sample catalogs (coffee shop, grocer). The API stores products per shop, including `temperature` (ambient / chilled / frozen), and can replace the whole catalog on re-import.
+   - _Done:_ each category gets a storage temperature, a fixture type and a role: **hero** (high value or best seller), **cold**, **impulse** or **core**.
 2. **Layout layer:** zones, fixtures, shelving, checkout and how customers move through the shop.
+   - _Done:_ starter layout generated from the catalog: entrance, checkout, power wall, back wall, main floor, seating and back of house, with fixtures sized to the range and a customer route from the door to the till.
+   - _Done:_ Layout & merchandising tab: drag fixtures (or move them with the arrow keys), change their type, add or remove them.
 3. **Merchandising layer:** assign product categories to zones and fixtures.
+   - _Done:_ automatic placement (hero ranges on the power wall, cold ranges at the back, impulse at the till, core on the main floor), with a reason for each. It respects temperature and capacity, so dairy can never go on a dry shelf.
+   - _Done:_ designers can tick categories on and off per fixture, or re-run automatic placement after editing the layout. Anything left unplaced is flagged.
 4. **Bigger device catalog**, with each device tied to products and activities:
-   - shelf weight sensors for stock levels
-   - chiller temperature monitoring
-   - e-ink price tags
-   - people counters and footfall heatmaps
-   - lighting and air control
+   - _Done:_ chiller temperature and door monitoring (one per chiller, freezer or pastry case)
+   - _Done:_ shelf weight sensors under fixtures holding hero ranges
+   - _Done:_ e-ink price labels, one per SKU, through an OpenEPaperLink access point on a XIAO (opt-in)
+   - _Done:_ footfall heatmap radars (HLK-LD2450) over the trading floor
+   - _Done:_ zone lighting control (power wall, main floor, back wall); air control stays in the existing atmosphere node
+   - Each new device has ESPHome config, a parts-list line and a share of the monthly ROI (spoilage avoided, stock-outs recovered, layout tuning, repricing labour).
 5. **The engine reads products as well as space:** for example, chilled goods add fridge monitoring, and high-value shelves add shelf sensors.
+   - _Done:_ `buildShopDesign()` in `packages/engine` builds all three layers from the space plus the catalog, and the designer can switch each device system on or off.
 
-**Done when** one proposal shows all three layers together, with a costed parts list.
+**Done when** one proposal shows all three layers together, with a costed parts list. **Met:**
+- The studio's **Proposal** tab shows the floor plan with fixtures coloured by category and device positions overlaid, the merchandising plan with reasons, the device summary, and a parts list covering fixtures, devices and installation with a project total. It can be downloaded as CSV or printed.
+- The API saves proposals with all three layers plus `costs` and `fixture_bom`, and `GET /api/proposals/:id` returns them. `GET /api/briefs/:id/design-draft` gives designers a generated starting point.
+
+**Still to do in Phase 2:**
+- The studio keeps the catalog and layout in the browser only. Connect it to the saved shop catalog and to proposal submission, which depends on the Phase 1 work of connecting the interface to the API.
+- Fixture prices are indicative; replace them with a supplier price list.
+- Uploaded floorplan images: let designers trace walls and zones over the retailer's real plan instead of the standard template.
+- Measure actual results against the gains assumed in the ROI once shops are live (Phase 5).
 
 ## Phase 3: Payments (about 1–2 weeks)
 
@@ -105,6 +121,7 @@ Accepted designs are installed in the shop and keep running there. Data from the
 ## Running alongside every phase
 
 - Tests: unit tests for the engine and integration tests for the API, run against Postgres in Docker
+  - _Started:_ `npm test -w @shopdesign/engine` runs 19 tests covering CSV import, catalog analysis, layout, merchandising, devices and costs. API integration tests are still to do.
 - GitHub Actions to type-check, build the Docker images and run the tests
 - Production deployment, backups and monitoring
 

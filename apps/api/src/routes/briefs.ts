@@ -2,8 +2,9 @@ import { Router } from 'express';
 import { z } from 'zod';
 import type { SensorNode, SpaceConfigInput } from '@shopdesign/engine';
 import { pool, query } from '../db';
-import { buildDevicePlan } from '../devicePlan';
-import { SensorNodeSchema, SpaceConfigSchema } from '../schemas';
+import { validateLayout } from '@shopdesign/engine';
+import { buildDevicePlan, buildShopDesignPlan, productFromRow } from '../devicePlan';
+import { MerchandisingSchema, RetailOptionsSchema, SensorNodeSchema, ShopLayoutSchema, SpaceConfigSchema } from '../schemas';
 import { HttpError, idParam, parse, uuid } from '../validate';
 
 // TODO(auth): enforce ownership (retailer owns shop) and active designer subscription.
@@ -74,11 +75,30 @@ briefs.get('/:id/device-plan', async (req, res) => {
   res.json(buildDevicePlan(rows[0].space_config));
 });
 
+async function loadBriefWithProducts(briefId: string) {
+  const brief = await query<{ space_config: SpaceConfigInput; status: string; shop_id: string }>(
+    `SELECT space_config, status, shop_id FROM briefs WHERE id = $1`,
+    [briefId]
+  );
+  if (!brief.rows[0]) throw new HttpError(404, 'Brief not found');
+  const products = await query(`SELECT * FROM products WHERE shop_id = $1 ORDER BY category, name`, [brief.rows[0].shop_id]);
+  return { ...brief.rows[0], products: products.rows.map(productFromRow) };
+}
+
+// Starter design for designers: layout, merchandising and devices generated
+// from the brief and the shop's product catalog. Nothing is saved.
+briefs.get('/:id/design-draft', async (req, res) => {
+  const b = await loadBriefWithProducts(idParam(req));
+  res.json(buildShopDesignPlan({ config: b.space_config, products: b.products }));
+});
+
 const NewProposal = z.object({
   designerId: uuid,
   summary: z.string().min(1),
-  layout: z.record(z.unknown()).default({}),
-  merchandising: z.record(z.unknown()).default({}),
+  // Designer-edited layers; omitted -> generated from the brief and catalog.
+  layout: ShopLayoutSchema.optional(),
+  merchandising: MerchandisingSchema.optional(),
+  retailOptions: RetailOptionsSchema.optional(),
   // Designer-adjusted node placement; omitted -> engine auto-placement.
   nodes: z.array(SensorNodeSchema).optional(),
   quoteUsd: z.number().nonnegative().optional(),
@@ -87,27 +107,40 @@ const NewProposal = z.object({
 briefs.post('/:id/proposals', async (req, res) => {
   const briefId = idParam(req);
   const p = parse(NewProposal, req.body);
-  const brief = await query<{ space_config: SpaceConfigInput; status: string }>(
-    `SELECT space_config, status FROM briefs WHERE id = $1`,
-    [briefId]
-  );
-  if (!brief.rows[0]) throw new HttpError(404, 'Brief not found');
-  if (brief.rows[0].status !== 'open') throw new HttpError(409, 'Brief is not open for proposals');
+  const brief = await loadBriefWithProducts(briefId);
+  if (brief.status !== 'open') throw new HttpError(409, 'Brief is not open for proposals');
+  if (p.merchandising && !p.layout) throw new HttpError(400, 'Send the layout together with its merchandising plan');
+  if (p.layout) {
+    const problems = validateLayout(p.layout);
+    if (problems.length) throw new HttpError(400, 'Invalid layout', { problems });
+  }
 
-  const plan = buildDevicePlan(brief.rows[0].space_config, p.nodes);
+  const design = buildShopDesignPlan({
+    config: brief.space_config,
+    products: brief.products,
+    layout: p.layout,
+    merchandising: p.merchandising,
+    retailOptions: p.retailOptions,
+    nodes: p.nodes as SensorNode[] | undefined,
+  });
+  const dp = design.devicePlan;
   const devicePlan = {
-    nodes: plan.nodes,
-    bomItems: plan.bomItems,
-    macMini: plan.macMini,
-    rfProtocolRule: plan.rfProtocolRule,
-    roi: plan.roi,
+    nodes: dp.nodes,
+    bomItems: dp.bomItems,
+    macMini: dp.macMini,
+    rfProtocolRule: dp.rfProtocolRule,
+    roi: dp.roi,
   };
   const { rows } = await query(
-    `INSERT INTO proposals (brief_id, designer_id, summary, layout, merchandising, device_plan, quote_usd)
-     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
-    [briefId, p.designerId, p.summary, p.layout, p.merchandising, devicePlan, p.quoteUsd]
+    `INSERT INTO proposals (brief_id, designer_id, summary, layout, merchandising, device_plan, quote_usd,
+                            retail_options, costs, fixture_bom)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
+    [
+      briefId, p.designerId, p.summary, design.layout, design.merchandising, devicePlan, p.quoteUsd,
+      design.retailOptions, design.costs, JSON.stringify(design.fixtureBom),
+    ]
   );
-  res.status(201).json(rows[0]);
+  res.status(201).json({ ...rows[0], categories: design.categories, warnings: design.warnings });
 });
 
 briefs.get('/:id/proposals', async (req, res) => {
@@ -121,6 +154,18 @@ briefs.get('/:id/proposals', async (req, res) => {
 });
 
 export const proposals = Router();
+
+// Full proposal with all three layers — what the retailer reviews.
+proposals.get('/:id', async (req, res) => {
+  const { rows } = await query(
+    `SELECT p.*, u.display_name AS designer_name, b.title AS brief_title, b.shop_id
+       FROM proposals p JOIN users u ON u.id = p.designer_id JOIN briefs b ON b.id = p.brief_id
+      WHERE p.id = $1`,
+    [idParam(req)]
+  );
+  if (!rows[0]) throw new HttpError(404, 'Proposal not found');
+  res.json(rows[0]);
+});
 
 // Retailer accepts a proposal: brief moves to in_progress, other proposals are
 // rejected, and the proposal's device plan becomes the shop's planned devices.

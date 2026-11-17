@@ -118,6 +118,14 @@ export const HardwareBomTable: React.FC<HardwareBomTableProps> = ({
                 +${result.roi.monthlyTurnoverGainUsd.toLocaleString()}/mo
               </dd>
             </div>
+            {result.roi.monthlyRetailGainUsd > 0 && (
+              <div className="flex justify-between gap-4">
+                <dt className="text-slate-600">Spoilage, Stock-out & Footfall Gains</dt>
+                <dd className="font-mono text-emerald-700 tabular-nums">
+                  +${result.roi.monthlyRetailGainUsd.toLocaleString()}/mo
+                </dd>
+              </div>
+            )}
           </dl>
         </div>
       </div>

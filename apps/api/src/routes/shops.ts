@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { pool, query } from '../db';
+import { inferTemperature } from '@shopdesign/engine';
+import { ProductSchema } from '../schemas';
 import { HttpError, idParam, parse, uuid } from '../validate';
 
 export const shops = Router();
@@ -40,39 +42,52 @@ shops.get('/:id', async (req, res) => {
   res.json(rows[0]);
 });
 
-const Product = z.object({
-  sku: z.string().optional(),
-  name: z.string().min(1),
-  category: z.string().min(1),
-  unitPriceUsd: z.number().nonnegative().optional(),
-  monthlyUnits: z.number().int().nonnegative().optional(),
-  fixtureNeed: z.string().optional(),
-  isBestSeller: z.boolean().default(false),
-});
+const ProductList = z.array(ProductSchema).min(1).max(2000);
 
-shops.post('/:id/products', async (req, res) => {
-  const shopId = idParam(req);
-  const items = parse(z.array(Product).min(1).max(1000), req.body);
+async function insertProducts(client: import('pg').PoolClient, shopId: string, items: z.infer<typeof ProductList>) {
+  const inserted = [];
+  for (const p of items) {
+    const { rows } = await client.query(
+      `INSERT INTO products (shop_id, sku, name, category, unit_price_usd, monthly_units, fixture_need, is_best_seller, temperature)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+      [shopId, p.sku, p.name, p.category, p.unitPriceUsd, p.monthlyUnits, p.fixtureNeed, p.isBestSeller, p.temperature ?? inferTemperature(p)]
+    );
+    inserted.push(rows[0]);
+  }
+  return inserted;
+}
+
+async function withTransaction<T>(fn: (client: import('pg').PoolClient) => Promise<T>): Promise<T> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const inserted = [];
-    for (const p of items) {
-      const { rows } = await client.query(
-        `INSERT INTO products (shop_id, sku, name, category, unit_price_usd, monthly_units, fixture_need, is_best_seller)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
-        [shopId, p.sku, p.name, p.category, p.unitPriceUsd, p.monthlyUnits, p.fixtureNeed, p.isBestSeller]
-      );
-      inserted.push(rows[0]);
-    }
+    const out = await fn(client);
     await client.query('COMMIT');
-    res.status(201).json(inserted);
+    return out;
   } catch (err) {
     await client.query('ROLLBACK');
     throw err;
   } finally {
     client.release();
   }
+}
+
+// Add products to the catalog.
+shops.post('/:id/products', async (req, res) => {
+  const shopId = idParam(req);
+  const items = parse(ProductList, req.body);
+  res.status(201).json(await withTransaction((c) => insertProducts(c, shopId, items)));
+});
+
+// Replace the whole catalog (CSV re-import).
+shops.put('/:id/products', async (req, res) => {
+  const shopId = idParam(req);
+  const items = parse(z.array(ProductSchema).max(2000), req.body);
+  const rows = await withTransaction(async (c) => {
+    await c.query(`DELETE FROM products WHERE shop_id = $1`, [shopId]);
+    return insertProducts(c, shopId, items);
+  });
+  res.json(rows);
 });
 
 shops.get('/:id/products', async (req, res) => {

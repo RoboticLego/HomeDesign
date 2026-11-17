@@ -3,6 +3,7 @@ import { Eye, EyeOff, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import {
   RadioProtocol,
   SensorNode,
+  ShopLayout,
   SpaceConfigInput,
 } from '@shopdesign/engine';
 
@@ -12,6 +13,8 @@ interface FloorplanEditorProps {
   rfProtocol: RadioProtocol;
   onUpdateNodes: (nextNodes: SensorNode[]) => void;
   onResetLayout: () => void;
+  /** When present, real fixtures are drawn under the device pins. */
+  layout?: ShopLayout;
 }
 
 const ROLE_STYLES: Record<
@@ -42,6 +45,36 @@ const ROLE_STYLES: Record<
     stroke: '#334155',
     fill: 'rgba(51, 65, 85, 0.08)',
   },
+  'chiller-temp': {
+    label: 'Chiller temperature',
+    colorClass: 'bg-cyan-600 text-white border-cyan-700',
+    stroke: '#0891b2',
+    fill: 'rgba(8, 145, 178, 0.08)',
+  },
+  'shelf-weight': {
+    label: 'Shelf stock weight',
+    colorClass: 'bg-violet-600 text-white border-violet-700',
+    stroke: '#7c3aed',
+    fill: 'rgba(124, 58, 237, 0.08)',
+  },
+  'people-counter': {
+    label: 'Footfall heatmap radar',
+    colorClass: 'bg-rose-600 text-white border-rose-700',
+    stroke: '#e11d48',
+    fill: 'rgba(225, 29, 72, 0.06)',
+  },
+  'lighting-control': {
+    label: 'Lighting control',
+    colorClass: 'bg-yellow-500 text-slate-900 border-yellow-600',
+    stroke: '#ca8a04',
+    fill: 'rgba(202, 138, 4, 0.06)',
+  },
+  'esl-gateway': {
+    label: 'E-ink label access point',
+    colorClass: 'bg-teal-700 text-white border-teal-800',
+    stroke: '#0f766e',
+    fill: 'rgba(15, 118, 110, 0.05)',
+  },
   'mac-mini-hub': {
     label: 'Mac mini Hub',
     colorClass: 'bg-slate-900 text-white border-slate-950',
@@ -56,7 +89,10 @@ export const FloorplanEditor: React.FC<FloorplanEditorProps> = ({
   rfProtocol,
   onUpdateNodes,
   onResetLayout,
+  layout,
 }) => {
+  const hasFixtures = (layout?.fixtures.length ?? 0) > 0;
+  const wallY = hasFixtures ? 497 : 468; // street-side wall, where the door and glass are
   const canvasRef = useRef<HTMLDivElement>(null);
   const [selectedId, setSelectedId] = useState<string>(nodes[0]?.id ?? '');
   const [draggingId, setDraggingId] = useState<string | null>(null);
@@ -209,11 +245,12 @@ export const FloorplanEditor: React.FC<FloorplanEditorProps> = ({
               aria-hidden="true"
             >
               {/* Outer architectural walls */}
+              {/* With a layout, walls sit at the canvas edge so fixtures and pins share one coordinate space */}
               <rect
-                x="32"
-                y="32"
-                width="736"
-                height="436"
+                x={hasFixtures ? 3 : 32}
+                y={hasFixtures ? 3 : 32}
+                width={hasFixtures ? 794 : 736}
+                height={hasFixtures ? 494 : 436}
                 fill="#ffffff"
                 fillOpacity="0.82"
                 stroke="#0f172a"
@@ -223,9 +260,9 @@ export const FloorplanEditor: React.FC<FloorplanEditorProps> = ({
               {config.surroundings.streetGlassGlare && (
                 <line
                   x1="32"
-                  y1="468"
+                  y1={wallY}
                   x2="520"
-                  y2="468"
+                  y2={wallY}
                   stroke="#3b82f6"
                   strokeWidth="6"
                 />
@@ -233,19 +270,21 @@ export const FloorplanEditor: React.FC<FloorplanEditorProps> = ({
               {/* Entrance doorway gap */}
               <line
                 x1="80"
-                y1="468"
+                y1={wallY}
                 x2="155"
-                y2="468"
+                y2={wallY}
                 stroke="#f8fafc"
                 strokeWidth="6"
               />
               <path
-                d="M 80 468 A 75 75 0 0 1 155 393"
+                d={`M 80 ${wallY} A 75 75 0 0 1 155 ${wallY - 75}`}
                 fill="none"
                 stroke="#94a3b8"
                 strokeWidth="1.5"
                 strokeDasharray="4 4"
               />
+              {!hasFixtures && (
+                <>
               {/* Service bar / counter zone */}
               <rect
                 x="530"
@@ -268,6 +307,8 @@ export const FloorplanEditor: React.FC<FloorplanEditorProps> = ({
                 COUNTER / BAR
               </text>
 
+                </>
+              )}
               {/* Partition walls if partitioned */}
               {config.dimensions.layoutType === 'partitioned' && (
                 <>
@@ -290,6 +331,35 @@ export const FloorplanEditor: React.FC<FloorplanEditorProps> = ({
                 </>
               )}
 
+              {/* Shop fixtures from the layout layer (800×500 = 8× / 5× percent) */}
+              {hasFixtures &&
+                layout!.fixtures.map((f) => (
+                  <g key={f.id}>
+                    <rect
+                      x={f.x * 8}
+                      y={f.y * 5}
+                      width={f.w * 8}
+                      height={f.h * 5}
+                      rx="3"
+                      fill={/chiller|freezer|pastry/.test(f.type) ? '#ecfeff' : '#f8fafc'}
+                      stroke="#94a3b8"
+                      strokeWidth="1.5"
+                    />
+                    <text
+                      x={f.x * 8 + (f.w * 8) / 2}
+                      y={f.y * 5 + (f.h * 5) / 2 + 4}
+                      textAnchor="middle"
+                      fill="#64748b"
+                      fontSize="10"
+                      fontFamily="IBM Plex Mono, monospace"
+                    >
+                      {f.label.length > 18 ? `${f.label.slice(0, 16)}…` : f.label}
+                    </text>
+                  </g>
+                ))}
+
+              {!hasFixtures && (
+                <>
               {/* Schematic table clusters */}
               {Array.from({ length: tableClusters }).map((_, idx) => {
                 const col = idx % 3;
@@ -315,6 +385,8 @@ export const FloorplanEditor: React.FC<FloorplanEditorProps> = ({
                 );
               })}
 
+                </>
+              )}
               {/* Scale legend */}
               <text
                 x="50"

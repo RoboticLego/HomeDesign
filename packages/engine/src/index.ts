@@ -3,3 +3,5 @@
 // Consumed by apps/web (in-browser preview) and apps/api (authoritative device plans).
 export * from './types';
 export * from './spatialEngine';
+export * from './retail';
+export * from './samples';

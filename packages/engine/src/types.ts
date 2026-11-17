@@ -75,7 +75,13 @@ export type NodeRole =
   | 'entrance-counter'
   | 'atmosphere-env'
   | 'equipment-ct'
-  | 'mac-mini-hub';
+  | 'mac-mini-hub'
+  // Product-driven devices (Phase 2)
+  | 'shelf-weight'
+  | 'chiller-temp'
+  | 'people-counter'
+  | 'lighting-control'
+  | 'esl-gateway';
 
 export type RadioProtocol = 'Thread (802.15.4)' | 'Wi-Fi 6 (802.11ax)' | 'Gigabit Ethernet';
 
@@ -95,7 +101,7 @@ export interface SensorNode {
 export interface BomLineItem {
   sku: string;
   name: string;
-  category: 'Edge Compute' | 'Central Hub' | 'Sensors' | 'Accessories & Power';
+  category: 'Edge Compute' | 'Central Hub' | 'Sensors' | 'Accessories & Power' | 'Fixtures & Shelving';
   quantity: number;
   unitPriceUsd: number;
   totalUsd: number;
@@ -118,6 +124,8 @@ export interface RoiEstimate {
   totalCapexUsd: number;
   monthlyEnergySavingsUsd: number;
   monthlyTurnoverGainUsd: number;
+  /** Spoilage, stock-out, conversion and repricing gains from product-driven devices. */
+  monthlyRetailGainUsd: number;
   monthlyTotalBenefitUsd: number;
   paybackMonths: number;
 }
@@ -171,4 +179,120 @@ export interface SpacePreset {
   subtitle: string;
   thumbnailUrl: string;
   config: SpaceConfigInput;
+}
+
+// ---------------------------------------------------------------- Phase 2: products, layout, merchandising
+
+export type Temperature = 'ambient' | 'chilled' | 'frozen';
+
+export type FixtureType =
+  | 'wall-shelf'
+  | 'gondola'
+  | 'display-table'
+  | 'chiller'
+  | 'freezer'
+  | 'pastry-case'
+  | 'hanging-rail'
+  | 'counter-display'
+  | 'checkout'
+  | 'window-display';
+
+/** One product line from the retailer's catalog (CSV import or API). */
+export interface ProductInput {
+  sku?: string;
+  name: string;
+  category: string;
+  unitPriceUsd?: number;
+  monthlyUnits?: number;
+  /** Free text from the retailer ("fridge", "rail", "shelf") or a FixtureType. */
+  fixtureNeed?: string;
+  isBestSeller?: boolean;
+  temperature?: Temperature;
+}
+
+/** How a category behaves in the plan. */
+export type CategoryRole = 'cold' | 'hero' | 'impulse' | 'core';
+
+export interface CategorySummary {
+  category: string;
+  skuCount: number;
+  monthlyUnits: number;
+  monthlyRevenueUsd: number;
+  revenueShare: number;
+  avgUnitPriceUsd: number;
+  bestSellers: number;
+  temperature: Temperature;
+  fixtureType: FixtureType;
+  highValue: boolean;
+  role: CategoryRole;
+}
+
+export type ZoneKind = 'entrance' | 'checkout' | 'feature' | 'destination' | 'sales' | 'seating' | 'service';
+
+/** Rectangles are in percent of the floor canvas (0–100 on both axes, drawn at 16:10). */
+export interface LayoutZone {
+  id: string;
+  name: string;
+  kind: ZoneKind;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface Fixture {
+  id: string;
+  type: FixtureType;
+  label: string;
+  zoneId: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface ShopLayout {
+  zones: LayoutZone[];
+  fixtures: Fixture[];
+  /** Intended customer route, entrance to checkout. */
+  circulation: { x: number; y: number }[];
+}
+
+export interface MerchAssignment {
+  category: string;
+  fixtureId: string;
+  skuCount: number;
+  reason: string;
+}
+
+export interface MerchandisingPlan {
+  assignments: MerchAssignment[];
+  /** Categories with no compatible fixture in the layout. */
+  unassigned: string[];
+}
+
+/** Which product-driven device systems to include. */
+export interface RetailOptions {
+  coldChain: boolean;
+  stockMonitoring: boolean;
+  footfallHeatmap: boolean;
+  lightingControl: boolean;
+  electronicShelfLabels: boolean;
+}
+
+export interface ShopDesign {
+  categories: CategorySummary[];
+  layout: ShopLayout;
+  merchandising: MerchandisingPlan;
+  retailOptions: RetailOptions;
+  devicePlan: CalculationResult;
+  fixtureBom: BomLineItem[];
+  costs: {
+    fixturesUsd: number;
+    fixtureInstallUsd: number;
+    devicesUsd: number;
+    deviceInstallUsd: number;
+    totalUsd: number;
+  };
+  warnings: string[];
 }
