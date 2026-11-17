@@ -1,23 +1,31 @@
 import React from 'react';
+import { UserCircle2 } from 'lucide-react';
+import type { Me } from '../lib/api';
 
-export type AppView = 'overview' | 'wizard' | 'studio' | 'bridge';
+export type AppView =
+  | 'overview' | 'wizard' | 'studio' | 'bridge'
+  | 'login' | 'signup' | 'forgot' | 'reset' | 'account' | 'billing' | 'admin';
 
 interface TopBarProps {
   activeView: AppView;
   onNavigate: (view: AppView) => void;
   onExportBundle: () => void;
+  me: Me | null;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
   activeView,
   onNavigate,
   onExportBundle,
+  me,
 }) => {
   const navItems: { id: AppView; label: string }[] = [
     { id: 'overview', label: 'Overview' },
     { id: 'wizard', label: 'Space Wizard' },
     { id: 'studio', label: 'Floorplan & BOM' },
     { id: 'bridge', label: 'Visual4Story' },
+    ...(me && me.role !== 'admin' ? [{ id: 'billing' as AppView, label: me.role === 'designer' ? 'Plans' : 'Payments' }] : []),
+    ...(me?.role === 'admin' ? [{ id: 'admin' as AppView, label: 'Review' }] : []),
   ];
 
   return (
@@ -54,11 +62,38 @@ export const TopBar: React.FC<TopBarProps> = ({
           })}
         </nav>
 
-        <div className="shrink-0">
+        <div className="shrink-0 flex items-center gap-3">
+          {me ? (
+            <button
+              type="button"
+              onClick={() => onNavigate('account')}
+              className={`inline-flex items-center gap-1.5 text-sm font-medium rounded-lg px-2 py-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${activeView === 'account' ? 'text-slate-900' : 'text-slate-600 hover:text-slate-900'}`}
+            >
+              <UserCircle2 className="w-5 h-5" aria-hidden />
+              <span className="hidden sm:inline max-w-32 truncate">{me.displayName}</span>
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => onNavigate('login')}
+                className="text-sm font-medium text-slate-700 hover:text-slate-900 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded"
+              >
+                Log in
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('signup')}
+                className="px-3.5 py-2 text-xs font-medium text-slate-900 border border-slate-300 hover:bg-slate-50 rounded-lg whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+              >
+                Join
+              </button>
+            </>
+          )}
           <button
             type="button"
             onClick={onExportBundle}
-            className="px-4 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
+            className="hidden sm:inline-flex px-4 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
           >
             Export Config
           </button>

@@ -1,4 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { AccountPage } from './components/account/AccountPage';
+import { AdminReview } from './components/account/AdminReview';
+import { BillingPage } from './components/account/BillingPage';
+import { ForgotPasswordPage, LoginPage, ResetPasswordPage } from './components/account/LoginPage';
+import { SignupPage } from './components/account/SignupPage';
+import { api, type Me } from './lib/api';
 import { PresetsOverview } from './components/PresetsOverview';
 import { AppView, TopBar } from './components/TopBar';
 import { SpaceStudio } from './components/studio/SpaceStudio';
@@ -12,8 +18,38 @@ import {
 } from '@shopdesign/engine';
 import { SensorNode, SpaceConfigInput, SpacePreset } from '@shopdesign/engine';
 
+// Views reachable by URL (email links and PayPal redirects land on these paths).
+function initialView(): { view: AppView; resetToken: string | null } {
+  const { pathname, searchParams } = new URL(window.location.href);
+  if (pathname === '/reset-password') {
+    const token = searchParams.get('token');
+    window.history.replaceState(null, '', '/');
+    return { view: token ? 'reset' : 'forgot', resetToken: token };
+  }
+  if (pathname.startsWith('/billing')) return { view: 'billing', resetToken: null };
+  if (pathname === '/forgot-password') return { view: 'forgot', resetToken: null };
+  if (pathname === '/login') return { view: 'login', resetToken: null };
+  if (pathname === '/signup') return { view: 'signup', resetToken: null };
+  return { view: 'overview', resetToken: null };
+}
+
+const MEMBER_VIEWS: AppView[] = ['account', 'billing', 'admin'];
+
 export default function App() {
-  const [activeView, setActiveView] = useState<AppView>('overview');
+  const [initial] = useState(initialView);
+  const [activeView, setActiveView] = useState<AppView>(initial.view);
+  const [me, setMe] = useState<Me | null | undefined>(undefined);
+
+  const refreshMe = useCallback(
+    () => api<{ user: Me | null }>('/auth/me').then((r) => setMe(r.user)).catch(() => setMe(null)),
+    []
+  );
+  useEffect(() => {
+    refreshMe();
+  }, [refreshMe]);
+
+  // Pages that need an account fall back to login when signed out.
+  const view: AppView = me === null && MEMBER_VIEWS.includes(activeView) ? 'login' : activeView;
   const [config, setConfig] = useState<SpaceConfigInput>(DEFAULT_CUSTOM_CONFIG);
   const [customNodes, setCustomNodes] = useState<SensorNode[] | undefined>(
     undefined
@@ -78,13 +114,14 @@ export default function App() {
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
       <TopBar
-        activeView={activeView}
+        activeView={view}
         onNavigate={setActiveView}
+        me={me ?? null}
         onExportBundle={handleExportBundle}
       />
 
       <main className="flex-1">
-        {activeView === 'overview' && (
+        {view === 'overview' && (
           <PresetsOverview
             activeConfig={config}
             onStartWizard={() => setActiveView('wizard')}
@@ -93,7 +130,7 @@ export default function App() {
           />
         )}
 
-        {activeView === 'wizard' && (
+        {view === 'wizard' && (
           <SpaceWizard
             config={config}
             onChangeConfig={handleChangeConfig}
@@ -101,7 +138,7 @@ export default function App() {
           />
         )}
 
-        {activeView === 'studio' && (
+        {view === 'studio' && (
           <SpaceStudio
             config={config}
             result={calculationResult}
@@ -112,11 +149,52 @@ export default function App() {
           />
         )}
 
-        {activeView === 'bridge' && (
+        {view === 'bridge' && (
           <div className="max-w-[1440px] mx-auto px-6 lg:px-10 py-8 lg:py-10">
             <Visual4StoryBridge config={config} result={calculationResult} />
           </div>
         )}
+        {view === 'login' && (
+          <LoginPage
+            onLoggedIn={async () => {
+              await refreshMe();
+              setActiveView(activeView === 'login' ? 'account' : activeView);
+            }}
+            onForgot={() => setActiveView('forgot')}
+            onSignup={() => setActiveView('signup')}
+          />
+        )}
+        {view === 'signup' && (
+          <SignupPage
+            onLogin={() => setActiveView('login')}
+            onAccountCreated={refreshMe}
+            onDone={async () => {
+              await refreshMe();
+              setActiveView('account');
+            }}
+          />
+        )}
+        {view === 'forgot' && <ForgotPasswordPage onBack={() => setActiveView('login')} />}
+        {view === 'reset' && initial.resetToken && (
+          <ResetPasswordPage
+            token={initial.resetToken}
+            onDone={() => setActiveView('login')}
+            onForgot={() => setActiveView('forgot')}
+          />
+        )}
+        {me && view === 'account' && (
+          <AccountPage
+            me={me}
+            onChanged={refreshMe}
+            onBilling={() => setActiveView('billing')}
+            onLoggedOut={() => {
+              setMe(null);
+              setActiveView('overview');
+            }}
+          />
+        )}
+        {me && view === 'billing' && <BillingPage me={me} onAccount={() => setActiveView('account')} />}
+        {me?.role === 'admin' && view === 'admin' && <AdminReview />}
       </main>
 
       <footer className="border-t border-slate-200 bg-white mt-12">

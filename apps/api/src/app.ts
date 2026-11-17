@@ -1,5 +1,11 @@
 import express, { type ErrorRequestHandler } from 'express';
 import { pool } from './db';
+import { assertAuthConfig } from './auth/crypto';
+import { csrfGuard, loadSession } from './auth/session';
+import { admin } from './routes/admin';
+import { auth } from './routes/auth';
+import { payments } from './routes/payments';
+import { signup } from './routes/signup';
 import { briefs, proposals } from './routes/briefs';
 import { engine } from './routes/engine';
 import { shops } from './routes/shops';
@@ -7,14 +13,22 @@ import { users } from './routes/users';
 import { HttpError } from './validate';
 
 export function createApp() {
+  assertAuthConfig();
   const app = express();
+  app.set('trust proxy', 1); // behind nginx: req.ip is the client, not the proxy
+  app.disable('x-powered-by');
   app.use(express.json({ limit: '2mb' }));
+  app.use('/api', csrfGuard, loadSession);
 
   app.get('/api/health', async (_req, res) => {
     await pool.query('SELECT 1');
     res.json({ status: 'ok' });
   });
 
+  app.use('/api/auth', auth);
+  app.use('/api/signup', signup);
+  app.use('/api/admin', admin);
+  app.use('/api/payments', payments);
   app.use('/api/users', users);
   app.use('/api/shops', shops);
   app.use('/api/briefs', briefs);

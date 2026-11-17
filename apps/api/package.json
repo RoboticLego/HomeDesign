@@ -5,21 +5,27 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch --env-file-if-exists=../../.env src/server.ts",
-    "build": "esbuild src/server.ts --bundle --platform=node --target=node22 --format=esm --outfile=dist/server.js --external:express --external:pg --external:zod",
+    "build": "esbuild src/server.ts src/admin-cli.ts src/paypal-setup-cli.ts --bundle --platform=node --target=node22 --format=esm --external:express --external:pg --external:zod --external:nodemailer --external:qrcode --outdir=dist",
     "start": "node dist/server.js",
     "migrate": "tsx --env-file-if-exists=../../.env src/migrate-cli.ts",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "promote-admin": "tsx --env-file-if-exists=../../.env src/admin-cli.ts",
+    "paypal:setup": "tsx --env-file-if-exists=../../.env src/paypal-setup-cli.ts"
   },
   "dependencies": {
     "express": "^5.1.0",
+    "nodemailer": "^10.6.0",
     "pg": "^8.16.0",
+    "qrcode": "^1.5.4",
     "zod": "^3.25.0"
   },
   "devDependencies": {
     "@shopdesign/engine": "*",
     "@types/express": "^5.0.3",
     "@types/node": "^22.14.0",
+    "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8.15.0",
+    "@types/qrcode": "^1.5.6",
     "esbuild": "^0.25.0",
     "tsx": "^4.21.0"
   }

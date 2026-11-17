@@ -1,4 +1,4 @@
-# ShopDesign — Development Plan 01
+commit# ShopDesign — Development Plan 01
 
 _Drafted 2026-11-17 · status: proposal_
 
@@ -27,6 +27,9 @@ Accepted designs are installed in the shop and keep running there. Data from the
 ## Phase 1: Accounts and the core marketplace (next, about 3–4 weeks)
 
 1. **Login and roles:** email or OAuth sign-in. Retailers can only manage their own shops, designers only their own proposals, and admins can approve designers.
+   - _Done:_ signup for retailers and designers, email confirmation codes, password login with mandatory 2FA (email code or authenticator app + recovery codes), forgot/reset password, sessions.
+   - _Done:_ designer verification: Companies House / EU VIES registry lookup, DNS TXT proof of website ownership, email-domain match, and an admin review queue.
+   - _Still to do:_ enforce sessions and ownership on the older shops / briefs / proposals routes; OAuth sign-in.
 2. **Connect the interface to the API:** retailers save briefs. Designers get a brief board, a brief detail page and a proposal editor that uses the existing floorplan editor.
 3. **Retailer dashboard:** my shops, my briefs, the proposals I've received, and accept or reject.
 4. **File uploads:** floorplans and shop photos stored in S3 storage.
@@ -76,7 +79,8 @@ Accepted designs are installed in the shop and keep running there. Data from the
 
 ## Phase 3: Payments (about 1–2 weeks)
 
-- Stripe Billing for designer subscription plans, with a free trial
+- ~~Stripe Billing~~ **PayPal** for designer subscription plans, with a free trial (_done_; gateway interface ready for Alipay)
+- Retailers pay the accepted proposal's quote through PayPal, minus platform commission (_done_; designer payouts are manual for now)
 - The brief board and proposals are limited to designers with an active subscription
 - Admin view of subscriptions and payments
 - Later option: a commission on accepted projects
