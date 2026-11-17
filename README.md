@@ -1,8 +1,10 @@
 # SpatialForge
 
-**Spatial hardware configurator for XIAO ESP32C6 + Apple Mac mini smart spaces.**
+**A platform where designers subscribe to help retailers design smarter shops — layout, merchandising, and a built-in network of smart devices (XIAO ESP32C6) run by an on-site AI computer.**
 
-SpatialForge turns a description of a physical space (a café, a co-working lounge) into a sensor plan: where the edge nodes go, the bill of materials, the Mac mini to run it, a payback estimate, and ready-to-flash config files. It also writes a storyboard payload for [Visual4Story](https://visual4story.aibyml.uk), so the same config can be turned into narrative visuals of the space.
+Retailers post a brief describing their space, goals and the products they sell. Designers answer with a proposal that covers three layers: the **physical layout**, the **product/merchandising plan**, and the **device & AI plan**. Once a proposal is accepted, the platform generates the hardware list and the edge configuration for the shop.
+
+The device-planning core started as the SpatialForge configurator: it turns a description of a physical space (a café, a co-working lounge) into a sensor plan: where the edge nodes go, the bill of materials, the Mac mini to run it, a payback estimate, and ready-to-flash config files. It also writes a storyboard payload for [Visual4Story](https://visual4story.aibyml.uk), so the same config can be turned into narrative visuals of the space.
 
 > **Status:** preliminary / early prototype. Prices, ROI coefficients and hardware choices in the engine are planning heuristics, not quotes.
 
@@ -28,7 +30,7 @@ SpatialForge turns a description of a physical space (a café, a co-working loun
 | Equipment health | `equipment-ct` | XIAO ESP32C6 + SCT-013 CT clamp + ADXL345 vibration |
 | *(always)* | `mac-mini-hub` | Mac mini running Home Assistant, Mosquitto MQTT, local LLM via Ollama |
 
-### Engine rules (`src/engine/spatialEngine.ts`)
+### Engine rules (`packages/engine/src/spatialEngine.ts`)
 
 - **RF protocol:** Thread (802.15.4) with a USB border router on the Mac mini when there's dense Wi-Fi congestion or the area is over 130 m². Otherwise Wi-Fi 6 with Target Wake Time on an isolated IoT VLAN.
 - **Mac mini tier:**
@@ -44,59 +46,87 @@ SpatialForge turns a description of a physical space (a café, a co-working loun
 
 ---
 
-## Tech stack
+## Architecture
 
-React 19 · TypeScript · Vite · Tailwind CSS v4 · lucide-react · motion
+```
+Cloud platform (docker-compose.yml)              Each shop (edge/docker-compose.yml)
+┌─────────┐   ┌─────────┐   ┌──────────┐          ┌────────────────────────────────┐
+│ web     │──▶│ api     │──▶│ db       │          │ AI computer (e.g. Mac mini)    │
+│ nginx + │   │ Node/TS │   │ Postgres │          │ Mosquitto · Home Assistant ·   │
+│ React   │   │ Express │   └──────────┘          │ ESPHome · InfluxDB · Grafana · │
+└─────────┘   │         │──▶ storage (S3,         │ Ollama · Thread border router  │
+              └─────────┘    SeaweedFS)           └──────────────▲─────────────────┘
+                   ▲                                             │ MQTT
+                   └──── edge-agent (planned) ◀──────── XIAO ESP32C6 nodes
+```
 
-The project was scaffolded from Google AI Studio, which is why `@google/genai` and `express` are listed as dependencies and `GEMINI_API_KEY` is in `.env.example`. **No code calls Gemini yet.** All calculations run deterministically in the browser.
+| Path | What it is |
+|---|---|
+| `apps/web` | React 19 + Vite + Tailwind v4 UI (wizard, floorplan studio, Visual4Story bridge) |
+| `apps/api` | Express 5 API, Postgres via `pg`, request validation with `zod`, SQL migrations run on startup |
+| `packages/engine` | Shared `@shopdesign/engine`: node placement, RF choice, hub sizing, BOM/ROI, ESPHome + hub compose generation |
+| `edge/` | Reference Docker stack for a shop's on-site AI hub |
+| `infra/` | Config for local infrastructure (SeaweedFS S3 credentials) |
 
 ## Getting started
 
-**Prerequisites:** Node.js 20+
+**Prerequisites:** Node.js 22+, Docker with Compose.
+
+### Run everything in Docker
+
+```bash
+docker compose up --build
+```
+
+- App: http://localhost:8080
+- API: http://localhost:8080/api (also exposed directly on :4000)
+- Postgres: localhost:5432 · S3 storage: localhost:8333
+
+### Local development (hot reload)
 
 ```bash
 npm install
-cp .env.example .env.local   # optional for now; set GEMINI_API_KEY when AI features land
-npm run dev                  # http://localhost:3000
+cp .env.example .env
+npm run db:up        # Postgres + storage in Docker
+npm run dev:api      # http://localhost:4000 (applies migrations on start)
+npm run dev:web      # http://localhost:3000, proxies /api to :4000
 ```
 
 | Script | Description |
 |---|---|
-| `npm run dev` | Dev server on port 3000 (`0.0.0.0`) |
-| `npm run build` | Production build to `dist/` |
-| `npm run preview` | Preview the production build |
-| `npm run lint` | Type-check with `tsc --noEmit` |
-| `npm run clean` | Remove `dist/` |
+| `npm run dev:web` / `dev:api` | Dev servers |
+| `npm run build` | Production build of web + api |
+| `npm run lint` | Type-check all workspaces |
+| `npm run migrate -w @shopdesign/api` | Apply DB migrations manually |
 
-## Project structure
+## API (v0, no auth yet)
 
-```
-src/
-├── App.tsx                      # View routing, state, export bundle
-├── main.tsx / index.css
-├── types/spaceConfig.ts         # Input config, nodes, BOM, ROI, Visual4Story types
-├── data/presets.ts              # Preset spaces
-├── engine/spatialEngine.ts      # Node placement, RF, Mac mini, BOM, ROI, ESPHome & Docker YAML
-├── assets/images/               # Preset & hardware imagery
-└── components/
-    ├── TopBar.tsx
-    ├── PresetsOverview.tsx
-    ├── wizard/SpaceWizard.tsx
-    └── studio/
-        ├── SpaceStudio.tsx
-        ├── FloorplanEditor.tsx
-        ├── HardwareBomTable.tsx
-        └── Visual4StoryBridge.tsx
-```
+| Method & path | Purpose |
+|---|---|
+| `GET /api/health` | Liveness + DB check |
+| `POST /api/users` · `GET /api/users/:id` | Retailer / designer / admin accounts |
+| `POST /api/shops` · `GET /api/shops?ownerId=` · `GET /api/shops/:id` | Retailer shops |
+| `POST /api/shops/:id/products` · `GET /api/shops/:id/products` | Product catalog (bulk insert) |
+| `POST /api/briefs` · `GET /api/briefs?status=open` · `GET /api/briefs/:id` | Briefs and the designer brief board |
+| `PATCH /api/briefs/:id/status` | draft → open → in_progress → closed |
+| `GET /api/briefs/:id/device-plan` | Engine-generated nodes, BOM, hub spec, ROI, ESPHome + hub compose |
+| `POST /api/briefs/:id/proposals` · `GET /api/briefs/:id/proposals` | Designer proposals (layout, merchandising, device plan, quote) |
+| `POST /api/proposals/:id/accept` | Accept a proposal; its devices become the shop's planned devices |
+| `POST /api/engine/calculate` | Stateless device-plan preview |
+
+Schema: `apps/api/migrations/001_init.sql` (users, designer_subscriptions, shops, products, briefs, proposals, edge_hubs, devices).
 
 ## Roadmap (tentative)
 
-- [ ] Use Gemini for floorplan image analysis and storyboard copy
-- [ ] Persist projects (local storage / backend)
-- [ ] Use floorplan image upload (`floorplanImageUrl`) as the editor background
-- [ ] Make BOM pricing and ROI coefficients configurable
-- [ ] Add unit tests for `spatialEngine`
-- [ ] Rename the npm package from `react-example`
+- [ ] Authentication and roles (retailer owns shop, designer needs an active subscription)
+- [ ] Stripe Billing for designer subscriptions
+- [ ] Wire the web UI to the API (save briefs, brief board, proposal editor)
+- [ ] Product and merchandising steps in the brief wizard
+- [ ] Floorplan/photo uploads to S3 storage
+- [ ] Device catalog beyond the current sensors (shelf weight, chiller temp, e-ink price tags, people counters)
+- [ ] `edge-agent`: hub enrollment, pulling device plans, health + aggregate metrics reporting
+- [ ] Gemini: brief analysis, layout suggestions, designer matching
+- [ ] Tests for `@shopdesign/engine` and the API
 
 ## License
 

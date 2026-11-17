@@ -1,0 +1,11 @@
+{
+  "identities": [
+    {
+      "name": "shopdesign-api",
+      "credentials": [
+        { "accessKey": "shopdesign", "secretKey": "shopdesign-secret" }
+      ],
+      "actions": ["Admin", "Read", "List", "Tagging", "Write"]
+    }
+  ]
+}
