@@ -103,13 +103,21 @@ Accepted designs are installed in the shop and keep running there. Data from the
 - Uploaded floorplan images: let designers trace walls and zones over the retailer's real plan instead of the standard template.
 - Measure actual results against the gains assumed in the ROI once shops are live (Phase 5).
 
-## Phase 3: Payments (about 1–2 weeks)
+## Phase 3: Payments (about 1–2 weeks) — done (refinements listed below)
 
-- ~~Stripe Billing~~ **PayPal** for designer subscription plans, with a free trial (_done_; gateway interface ready for Alipay)
-- Retailers pay the accepted proposal's quote through PayPal, minus platform commission (_done_; designer payouts are manual for now)
-- The brief board and proposals are limited to designers with an active subscription
-- Admin view of subscriptions and payments
-- Later option: a commission on accepted projects
+- ~~Stripe Billing~~ **PayPal** for designer subscription plans, with a 14-day free trial (_done_; gateway interface ready for Alipay)
+- Retailers pay the accepted proposal's quote through PayPal, minus platform commission (_done_; 10% by default, `PLATFORM_COMMISSION_PERCENT`)
+- The brief board and proposals are limited to designers with an active subscription (_done_)
+- Admin view of subscriptions, payments and payouts (_done_; admin console)
+- Plan features: Starter is limited to 5 new proposals a month; Pro is unlimited and its proposals are listed first on a retailer's brief (_done_)
+- ~~Later option: a commission on accepted projects~~ Done: the commission is taken from every accepted design fee.
+
+**Still to do in Phase 3:**
+- Designer payouts are recorded by hand; automate them with PayPal Payouts.
+- Refunds are only recorded when PayPal reports them; add an admin refund action.
+- Alipay provider (the `PaymentProvider` interface is ready; `routes/payments.ts` is hard-wired to PayPal).
+- Set real plan prices ($29 / $79 are placeholders), then run `npm run paypal:setup` and register the webhook against live PayPal.
+- Pro's "Results dashboard" is advertised as coming soon; it arrives in Phase 5.
 
 ## Phase 4: Edge deployment (about 3–4 weeks)
 
@@ -131,8 +139,8 @@ Accepted designs are installed in the shop and keep running there. Data from the
 ## Running alongside every phase
 
 - Tests: unit tests for the engine and integration tests for the API, run against Postgres in Docker
-  - _Started:_ `npm test -w @shopdesign/engine` runs 19 tests covering CSV import, catalog analysis, layout, merchandising, devices and costs. API integration tests are still to do.
-- GitHub Actions to type-check, build the Docker images and run the tests
+  - _Done:_ `npm test` runs the engine unit tests and API integration tests (auth, marketplace, files and notes, Google sign-in, payments and admin, rate limits) against Postgres; Playwright covers end-to-end flows.
+- GitHub Actions to type-check, build the Docker images and run the tests (_done_: `.github/workflows/ci.yml`)
 - Production deployment, backups and monitoring
 
 ---
@@ -141,7 +149,7 @@ Accepted designs are installed in the shop and keep running there. Data from the
 
 | Decision | Current assumption | Alternatives |
 |---|---|---|
-| Who pays | Designers subscribe | Retailers also pay; commission on accepted projects |
+| Who pays | Designers subscribe; platform takes a commission on each design fee | Retailers also pay a listing fee |
 | Matching | Open brief board | Platform matches or assigns briefs |
 | Who installs the hardware | TBD | The designer, a certified installer network, or the retailer |
 

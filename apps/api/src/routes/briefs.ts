@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { validateLayout, type SensorNode, type SpaceConfigInput } from '@shopdesign/engine';
 import { pool, query } from '../db';
 import { appUrl, sendMail } from '../mailer';
-import { loadBriefFor, requireShopOwner, requireWorkingDesigner } from '../auth/access';
+import { LIVE_SUBSCRIPTION, loadBriefFor, PRIORITY_PLANS, requireProposalAllowance, requireShopOwner, requireWorkingDesigner } from '../auth/access';
 import { requireRole, requireVerifiedUser } from '../auth/session';
 import { buildDevicePlan, buildShopDesignPlan, productFromRow } from '../devicePlan';
 import { MerchandisingSchema, RetailOptionsSchema, SensorNodeSchema, ShopLayoutSchema, SpaceConfigSchema } from '../schemas';
@@ -180,6 +180,7 @@ briefs.post('/:id/proposals', async (req, res) => {
   const { user, brief, as } = await loadBriefFor(req, idParam(req));
   if (as !== 'designer') throw new HttpError(403, 'Only designers can send proposals');
   if (brief.status !== 'open') throw new HttpError(409, 'This brief is not open for proposals');
+  await requireProposalAllowance(user.id);
   const p = parse(ProposalFields, req.body);
   const { design, devicePlan } = await designFromBody(brief, p);
   const { rows } = await query(
@@ -198,18 +199,20 @@ briefs.post('/:id/proposals', async (req, res) => {
   res.status(201).json({ ...rows[0], categories: design.categories, warnings: design.warnings });
 });
 
-// Owner/admin: every proposal on the brief. Designer: only their own.
+// Owner/admin: every proposal on the brief, Pro designers' first. Designer: only their own.
 briefs.get('/:id/proposals', async (req, res) => {
   const { user, brief, as } = await loadBriefFor(req, idParam(req));
   const { rows } = await query(
     `SELECT p.id, p.status, p.summary, p.quote_usd, p.costs, p.created_at,
-            u.display_name AS designer_name, dp.studio_name
+            u.display_name AS designer_name, dp.studio_name,
+            EXISTS (SELECT 1 FROM designer_subscriptions s
+                     WHERE s.designer_id = p.designer_id AND s.plan = ANY($3) AND ${LIVE_SUBSCRIPTION}) AS priority
        FROM proposals p JOIN users u ON u.id = p.designer_id
        LEFT JOIN designer_profiles dp ON dp.user_id = p.designer_id
       WHERE p.brief_id = $1 AND ($2::uuid IS NULL OR p.designer_id = $2)
         AND (p.status <> 'withdrawn' OR $2::uuid IS NOT NULL)
-      ORDER BY p.created_at`,
-    [brief.id, as === 'designer' ? user.id : null]
+      ORDER BY priority DESC, p.created_at`,
+    [brief.id, as === 'designer' ? user.id : null, PRIORITY_PLANS]
   );
   res.json(rows);
 });

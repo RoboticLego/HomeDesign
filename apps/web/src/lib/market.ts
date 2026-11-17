@@ -62,6 +62,8 @@ export interface ProposalRow {
   created_at: string;
   designer_name?: string;
   studio_name?: string | null;
+  /** Designer is on a plan with priority listing. */
+  priority?: boolean;
   brief_title?: string;
   brief_status?: BriefStatus;
 }

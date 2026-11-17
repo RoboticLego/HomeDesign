@@ -1,6 +1,7 @@
 import type { Request } from 'express';
 import { query } from '../db';
 import { paypal } from '../payments/paypal';
+import { PLANS } from '../payments/plans';
 import { HttpError } from '../validate';
 import { requireRole, requireVerifiedUser, type SessionUser } from './session';
 
@@ -22,6 +23,13 @@ export function subscriptionRequired(): boolean {
   return paypal.configured;
 }
 
+/** SQL condition on alias `s` (designer_subscriptions): paid up, with 3 days' grace after the period ends. */
+export const LIVE_SUBSCRIPTION = `s.status IN ('active', 'trialing')
+  AND (s.current_period_end IS NULL OR s.current_period_end > now() - interval '3 days')`;
+
+/** Plan keys whose proposals are listed first on a retailer's brief. */
+export const PRIORITY_PLANS = PLANS.filter((p) => p.priorityListing).map((p) => p.key);
+
 export interface DesignerStanding {
   approved: boolean;
   subscribed: boolean;
@@ -34,8 +42,7 @@ export async function designerStanding(userId: string): Promise<DesignerStanding
   const { rows } = await query(
     `SELECT dp.verification_status,
             EXISTS (SELECT 1 FROM designer_subscriptions s
-                     WHERE s.designer_id = dp.user_id AND s.status IN ('active', 'trialing')
-                       AND (s.current_period_end IS NULL OR s.current_period_end > now() - interval '3 days')) AS subscribed
+                     WHERE s.designer_id = dp.user_id AND ${LIVE_SUBSCRIPTION}) AS subscribed
        FROM designer_profiles dp WHERE dp.user_id = $1`,
     [userId]
   );
@@ -98,4 +105,32 @@ export async function loadBriefFor(req: Request, briefId: string) {
   const { address, owner_id: _owner, ...publicBrief } = brief;
   const visible = mine.rows[0]?.status === 'accepted' ? { ...publicBrief, address } : publicBrief;
   return { user, brief: visible, as: 'designer' as BriefViewer, myProposalId };
+}
+
+/**
+ * Starter plans allow a fixed number of new proposals per calendar month (UTC).
+ * Withdrawn proposals still count, so the limit can't be dodged. No limit
+ * while subscriptions aren't required (local development).
+ */
+export async function requireProposalAllowance(userId: string): Promise<void> {
+  if (!subscriptionRequired()) return;
+  const { rows } = await query<{ plan: string }>(
+    `SELECT s.plan FROM designer_subscriptions s WHERE s.designer_id = $1 AND ${LIVE_SUBSCRIPTION}`,
+    [userId]
+  );
+  // An unknown plan key counts as no allowance; any unlimited plan lifts the cap.
+  const limits = rows.map((r) => {
+    const plan = PLANS.find((p) => p.key === r.plan);
+    return plan ? plan.monthlyProposals : 0;
+  });
+  if (limits.some((l) => l === null)) return;
+  const limit = Math.max(0, ...(limits as number[]));
+  const used = await query<{ n: number }>(
+    `SELECT count(*)::int AS n FROM proposals
+      WHERE designer_id = $1 AND created_at >= date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'`,
+    [userId]
+  );
+  if (used.rows[0].n >= limit) {
+    throw new HttpError(403, `Your plan includes ${limit} new proposals a month and you've used them all. Upgrade to Pro for unlimited proposals, or wait until next month.`);
+  }
 }

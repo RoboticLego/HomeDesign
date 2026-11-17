@@ -78,7 +78,10 @@ export const RetailerBrief: React.FC<{ briefId: string; onBack: () => void; onEd
                 <li key={p.id}>
                   <button type="button" onClick={() => onOpenProposal(p.id)} className="w-full text-left px-5 py-4 flex flex-wrap sm:flex-nowrap items-center gap-x-4 gap-y-1 hover:bg-slate-50">
                     <div className="min-w-0 flex-1">
-                      <p className="font-medium text-slate-900">{p.studio_name ?? p.designer_name}</p>
+                      <p className="font-medium text-slate-900">
+                        {p.studio_name ?? p.designer_name}
+                        {p.priority && <span className="ml-2 align-middle rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800 ring-1 ring-amber-200">Pro designer</span>}
+                      </p>
                       <p className="text-sm text-slate-600 line-clamp-2">{p.summary}</p>
                       <p className="text-xs text-slate-500 mt-0.5">Sent {shortDate(p.created_at)}</p>
                     </div>

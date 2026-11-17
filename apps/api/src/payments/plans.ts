@@ -6,6 +6,10 @@ export interface Plan {
   name: string;
   priceUsd: number;
   trialDays: number;
+  /** New proposals allowed per calendar month (UTC); null = unlimited. */
+  monthlyProposals: number | null;
+  /** Proposals from this plan are listed first on a retailer's brief. */
+  priorityListing: boolean;
   features: string[];
   /** Gateway plan ids, from env (created by paypal:setup). */
   paypalPlanId?: string;
@@ -17,6 +21,8 @@ export const PLANS: Plan[] = [
     name: 'Starter',
     priceUsd: 29,
     trialDays: 14,
+    monthlyProposals: 5,
+    priorityListing: false,
     features: ['Browse the brief board', 'Up to 5 proposals a month', 'Device plan & parts list generator'],
     paypalPlanId: process.env.PAYPAL_PLAN_STARTER,
   },
@@ -25,7 +31,9 @@ export const PLANS: Plan[] = [
     name: 'Pro',
     priceUsd: 79,
     trialDays: 14,
-    features: ['Unlimited proposals', 'Priority listing on briefs', 'Results dashboard for installed shops'],
+    monthlyProposals: null,
+    priorityListing: true,
+    features: ['Unlimited proposals', 'Priority listing on briefs', 'Results dashboard for installed shops (coming soon)'],
     paypalPlanId: process.env.PAYPAL_PLAN_PRO,
   },
 ];

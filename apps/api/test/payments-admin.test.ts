@@ -47,6 +47,39 @@ describe('designer subscription gate', () => {
   });
 });
 
+describe('plan features', () => {
+  it('Starter is capped at 5 new proposals a month; Pro is unlimited and listed first', async () => {
+    const ops = await admin(env);
+    const A = await retailer(env, 'plans');
+    const S = await designer(env, 'starter', { approve: ops });
+    const P = await designer(env, 'pro', { approve: ops });
+    await env.query(`INSERT INTO designer_subscriptions (designer_id, plan, status, provider) VALUES ($1, 'starter', 'active', 'paypal')`, [S.id]);
+    await env.query(`INSERT INTO designer_subscriptions (designer_id, plan, status, provider) VALUES ($1, 'pro', 'active', 'paypal')`, [P.id]);
+
+    const briefs = [];
+    for (let i = 0; i < 6; i++) briefs.push((await openBrief(env, A)).brief);
+
+    for (const b of briefs.slice(0, 5)) {
+      assert.equal((await S.post(`/briefs/${b.id}/proposals`, { summary: 'Plan', quoteUsd: 100 })).status, 201);
+    }
+    const blocked = await S.post(`/briefs/${briefs[5].id}/proposals`, { summary: 'Plan', quoteUsd: 100 });
+    assert.equal(blocked.status, 403);
+    assert.match(blocked.data.error, /5 new proposals a month/);
+
+    // Last month's proposals don't count.
+    await env.query(`UPDATE proposals SET created_at = now() - interval '40 days' WHERE designer_id = $1`, [S.id]);
+    assert.equal((await S.post(`/briefs/${briefs[5].id}/proposals`, { summary: 'Plan', quoteUsd: 100 })).status, 201);
+
+    for (const b of briefs) {
+      const r = await P.post(`/briefs/${b.id}/proposals`, { summary: 'Pro plan', quoteUsd: 200 });
+      assert.equal(r.status, 201, JSON.stringify(r.data));
+    }
+    // Pro was later, but is listed first and flagged for the retailer.
+    const listed = (await A.get(`/briefs/${briefs[0].id}/proposals`)).data;
+    assert.deepEqual(listed.map((r: any) => [r.summary, r.priority]), [['Pro plan', true], ['Plan', false]]);
+  });
+});
+
 describe('design fee, payouts and admin views', () => {
   it('collects the fee, splits commission, pays out, and handles refunds', async () => {
     const ops = await admin(env);
