@@ -24,24 +24,29 @@ Accepted designs are installed in the shop and keep running there. Data from the
 - Reference edge stack: MQTT, Home Assistant, ESPHome, InfluxDB, Grafana, optional Thread border router and Ollama
 - Branch: `feat/platform-scaffold`
 
-## Phase 1: Accounts and the core marketplace (next, about 3–4 weeks)
+## Phase 1: Accounts and the core marketplace — done (refinements listed below)
 
 1. **Login and roles:** email or OAuth sign-in. Retailers can only manage their own shops, designers only their own proposals, and admins can approve designers.
    - _Done:_ signup for retailers and designers, email confirmation codes, password login with mandatory 2FA (email code or authenticator app + recovery codes), forgot/reset password, sessions.
    - _Done:_ designer verification: Companies House / EU VIES registry lookup, DNS TXT proof of website ownership, email-domain match, and an admin review queue.
    - _Done:_ every marketplace route now checks the session. Retailers only see and change their own shops, catalogs, briefs and the proposals sent to them. Designers need to be verified (and subscribed, once payments are configured) to see the brief board, and only see their own proposals. A shop's street address is shown only to the designer whose proposal is accepted. The open "create any user" endpoint was removed.
-   - _Still to do:_ OAuth sign-in (Google / Microsoft).
+   - _Done:_ "Continue with Google" for login and signup, using Google's secure server-side sign-in, with the identity token checked on our server. A Google login with the same verified email is linked to the existing account. People who turned on an authenticator app are still asked for its code. New Google users fill in their shop or designer details before going further, and can add a password later through "Forgot your password?".
+   - _Still to do:_ Microsoft sign-in, if retailers ask for it.
 2. **Connect the interface to the API:** retailers save briefs. Designers get a brief board, a brief detail page and a proposal editor that uses the existing floorplan editor.
    - _Done:_ retailers add shops, import the catalog, and write briefs (title, goals, budget, plus the Space Wizard), save them as drafts and publish.
    - _Done:_ designers get a brief board and brief pages showing the space and catalog. "Design a proposal" opens the studio pre-filled from the brief with the catalog locked. They send a pitch and design fee from the studio, and can revise or withdraw while the brief is open.
 3. **Retailer dashboard:** my shops, my briefs, the proposals I've received, and accept or reject.
    - _Done:_ "My shops" lists shops, briefs and the proposals received. The proposal page shows the pitch, fee and all three design layers with the costed parts list. Accept or decline it (with a note), then pay the design fee. Designers and retailers get an email at each step.
 4. **File uploads:** floorplans and shop photos stored in S3 storage.
+   - _Done:_ a files API backed by S3 (SeaweedFS locally). The file type is checked from the contents, sizes are limited, and every download checks permissions. HTML and SVG are never served. A brief's floorplan is uploaded when the brief is saved, and shops have a photo gallery that designers see on the brief.
 5. **Project notes and discussion:** a notes thread on each brief and proposal, where both the retailer and the designer can post.
+   - _Done:_ a private chat between the retailer and each designer on a brief. Designers can ask questions before sending a proposal, and the chat continues on the proposal page. It supports image and PDF attachments, has unread counts in the top bar, and sends one email per batch of unread messages.
 6. **Voice notes and speech-to-text** (see below).
+   - _Done:_ the mic button in the chat records in the browser (up to 5 minutes, only after the person presses it). The audio is stored like any upload, and a background worker sends it to a Whisper server through the standard OpenAI-style transcription API. The transcript appears under the voice note.
+   - _Still to do:_ dictation into form fields such as brief goals and the proposal pitch, and pinning a note to a spot on the floorplan. The local Whisper container (`docker compose --profile stt up`) is set up but has not yet been run end to end with real recordings.
 
 **Done when** a real retailer and designer can complete a project from start to finish in the browser, including discussing it with typed and spoken notes.
-- _Status:_ every step except discussion now works in the browser and has been tested with two real accounts: shop → catalog → brief → designer verification → proposal → accept → payment. Items 4–6 (file uploads, notes, voice notes) are next.
+- _Status:_ **met.** Retailers and designers can complete a project in the browser, from shop and catalog through brief, designer verification, discussion (typed messages, attachments and transcribed voice notes), proposal and acceptance, to payment. It's covered by API tests and two-person browser tests. The remaining items above are refinements.
 
 ### Voice notes and speech-to-text
 
@@ -51,7 +56,7 @@ Accepted designs are installed in the shop and keep running there. Data from the
 - **Dictation into fields:** a mic button on text fields such as the brief goals, proposal summary and notes. Example: a retailer walking through their shop says "the morning queue blocks the bean shelf", and that text lands in the brief.
 - **Location tags (optional):** a note can be pinned to a spot on the floorplan, for example "this corner gets glare after 3 pm".
 
-**Data:** a new `notes` table with `id`, `author_id`, `brief_id` / `proposal_id`, `body` (text), `audio_key` (S3), `transcript`, `transcript_status` (pending / done / failed), optional `x_percent` / `y_percent`, and `created_at`.
+**Data:** a `notes` table keyed by brief and designer (one private thread each), with `author_id`, `body`, `file_id` (attachment), `audio_file_id` (voice), `audio_seconds`, `transcript`, `transcript_status` (pending / processing / done / failed) and `created_at`. Files live in a `files` table that points to S3 objects. Location pins (`x_percent` / `y_percent`) come later.
 
 **Services:** add `stt` (Whisper in Docker) to `docker-compose.yml`. The API stores the audio and queues a transcription job; the worker writes the transcript back to the note.
 

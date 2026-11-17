@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ArrowLeft, Palette, Plus, Store, X } from 'lucide-react';
 import { api, ApiError, COUNTRIES, registryFor } from '../../lib/api';
 import { Alert, Button, Card, CodeInput, Field, inputClass, Page, useAsync } from './ui';
+import { GoogleButton, useGoogleEnabled } from './GoogleButton';
 
 type Role = 'retailer' | 'designer';
 
@@ -15,25 +16,34 @@ export const SignupPage: React.FC<{ onLogin: () => void; onDone: (role: Role) =>
 }) => {
   const [role, setRole] = useState<Role | null>(null);
   const [stage, setStage] = useState<'form' | 'verify'>('form');
+  const google = useGoogleEnabled();
+  const [noAccount] = useState(() => new URLSearchParams(window.location.search).get('google') === 'no-account');
 
   if (!role) {
     return (
       <Page title="Join ShopDesign" width="max-w-3xl" subtitle={<>Already have an account? <Button variant="link" onClick={onLogin}>Log in</Button></>}>
+        {noAccount && (
+          <div className="mb-6">
+            <Alert tone="info">There's no ShopDesign account for that Google login yet. Choose what kind of account you need below.</Alert>
+          </div>
+        )}
         <div className="grid sm:grid-cols-2 gap-4">
           {([
             ['retailer', Store, 'I run a shop', 'Post a brief about your space and products, compare proposals from verified designers, and pay securely when you accept one.'],
             ['designer', Palette, "I'm a designer", 'Get verified, subscribe, and send layout, merchandising and smart-device proposals to real retailers.'],
           ] as const).map(([key, Icon, title, text]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setRole(key)}
-              className="text-left bg-white border border-slate-200 rounded-xl p-6 hover:border-blue-600 hover:shadow-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
-            >
-              <Icon className="w-6 h-6 text-blue-600" aria-hidden />
-              <h2 className="mt-4 font-display text-lg font-semibold text-slate-900">{title}</h2>
-              <p className="mt-2 text-sm text-slate-600">{text}</p>
-            </button>
+            <div key={key} className="flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={() => setRole(key)}
+                className="flex-1 text-left bg-white border border-slate-200 rounded-xl p-6 hover:border-blue-600 hover:shadow-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+              >
+                <Icon className="w-6 h-6 text-blue-600" aria-hidden />
+                <h2 className="mt-4 font-display text-lg font-semibold text-slate-900">{title}</h2>
+                <p className="mt-2 text-sm text-slate-600">{text}</p>
+              </button>
+              {google && <GoogleButton role={key} label={key === 'retailer' ? 'Shop account with Google' : 'Designer account with Google'} />}
+            </div>
           ))}
         </div>
       </Page>
@@ -60,7 +70,7 @@ export const SignupPage: React.FC<{ onLogin: () => void; onDone: (role: Role) =>
   );
 };
 
-const SignupForm: React.FC<{ role: Role; onCreated: () => void }> = ({ role, onCreated }) => {
+const SignupForm: React.FC<{ role: Role; onCreated: () => void; complete?: boolean }> = ({ role, onCreated, complete = false }) => {
   const [f, setF] = useState({
     displayName: '', email: '', password: '', phone: '',
     businessName: '', businessType: BUSINESS_TYPES[0], website: '', city: '', country: 'GB',
@@ -100,7 +110,8 @@ const SignupForm: React.FC<{ role: Role; onCreated: () => void }> = ({ role, onC
           };
     run(async () => {
       try {
-        await api(`/signup/${role}`, body);
+        // Accounts made with Google already have a login; only the profile is sent.
+        await api(complete ? `/signup/${role}/profile` : `/signup/${role}`, body);
         onCreated();
       } catch (e) {
         if (e instanceof ApiError) setFieldErrors(e.fieldErrors);
@@ -111,7 +122,8 @@ const SignupForm: React.FC<{ role: Role; onCreated: () => void }> = ({ role, onC
 
   return (
     <form onSubmit={submit} className="space-y-6" noValidate>
-      <Card title="Your account">
+      {!(complete && role === 'retailer') && (
+      <Card title={complete ? 'About you' : 'Your account'}>
         <div className="grid sm:grid-cols-2 gap-4">
           {role === 'retailer' ? (
             <Field label="Your name" error={err('displayName')}>
@@ -122,6 +134,7 @@ const SignupForm: React.FC<{ role: Role; onCreated: () => void }> = ({ role, onC
               <input className={inputClass} autoComplete="name" required value={f.legalName} onChange={set('legalName')} />
             </Field>
           )}
+          {!complete && (<>
           <Field label="Phone" optional error={err('phone')}>
             <input className={inputClass} type="tel" autoComplete="tel" value={f.phone} onChange={set('phone')} placeholder="+44 20 7946 0000" />
           </Field>
@@ -131,8 +144,10 @@ const SignupForm: React.FC<{ role: Role; onCreated: () => void }> = ({ role, onC
           <Field label="Password" hint="At least 10 characters, with letters and numbers." error={err('password')}>
             <input className={inputClass} type="password" autoComplete="new-password" required value={f.password} onChange={set('password')} />
           </Field>
+          </>)}
         </div>
       </Card>
+      )}
 
       <Card title={role === 'retailer' ? 'Your business' : 'Your studio'}>
         <div className="grid sm:grid-cols-2 gap-4">
@@ -317,3 +332,14 @@ export const VerifyEmail: React.FC<{ onVerified: () => void }> = ({ onVerified }
     </Page>
   );
 };
+
+/** For accounts created with Google: they have a login but no shop/designer details yet. */
+export const CompleteProfile: React.FC<{ role: Role; onDone: () => void }> = ({ role, onDone }) => (
+  <Page
+    title="Finish setting up your account"
+    width="max-w-2xl"
+    subtitle={role === 'designer' ? 'We verify every designer before they can see retailer briefs.' : 'Tell us about your business so designers can tailor their proposals.'}
+  >
+    <SignupForm role={role} complete onCreated={onDone} />
+  </Page>
+);

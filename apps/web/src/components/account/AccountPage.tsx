@@ -16,6 +16,12 @@ export const AccountPage: React.FC<{ me: Me; onChanged: () => void; onLoggedOut:
       <div className="space-y-6">
         {me.role === 'designer' && <DesignerVerification onBilling={onBilling} onChanged={onChanged} />}
         <SecuritySettings me={me} onChanged={onChanged} />
+        <Card title="Sign-in methods">
+          <ul className="space-y-2 text-sm text-slate-700">
+            <li>Password: {me.hasPassword ? 'set' : <>not set — use “Forgot your password?” on the login page to add one</>}</li>
+            <li>Google: {me.googleLinked ? 'linked' : 'not linked — choose “Continue with Google” on the login page to link it'}</li>
+          </ul>
+        </Card>
         <Card>
           <div className="flex flex-wrap items-center justify-between gap-4">
             <p className="text-sm text-slate-600">Signed in on this device.</p>
@@ -191,9 +197,11 @@ const SecuritySettings: React.FC<{ me: Me; onChanged: () => void }> = ({ me, onC
               run(async () => { await api('/auth/totp/disable', { password, code }); setDisabling(false); onChanged(); });
             }}
           >
-            <Field label="Password">
-              <input className={inputClass} type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
-            </Field>
+            {me.hasPassword && (
+              <Field label="Password">
+                <input className={inputClass} type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+              </Field>
+            )}
             <Field label="Authenticator or recovery code">
               <CodeInput value={code} onChange={setCode} allowText />
             </Field>

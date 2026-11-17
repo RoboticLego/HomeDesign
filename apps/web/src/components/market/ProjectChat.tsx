@@ -50,7 +50,14 @@ export const ProjectChat: React.FC<Props> = ({ briefId, designerId, title = 'Mes
   const listRef = useRef<HTMLDivElement>(null);
   const qs = designerId ? `?designerId=${designerId}` : '';
 
-  const load = () => api<Note[]>(`/briefs/${briefId}/notes${qs}`).then(setNotes).catch((e) => setError(e.message));
+  const load = () =>
+    api<Note[]>(`/briefs/${briefId}/notes${qs}`)
+      .then((n) => {
+        setNotes(n);
+        // Opening a thread marks it read; let the top-bar badge refresh now.
+        window.dispatchEvent(new Event('shopdesign:notes-read'));
+      })
+      .catch((e) => setError(e.message));
 
   useEffect(() => {
     setNotes(null);
@@ -161,7 +168,11 @@ export const ProjectChat: React.FC<Props> = ({ briefId, designerId, title = 'Mes
                 ))}
                 {n.audioUrl && (
                   <div className="mt-1.5 space-y-1.5">
-                    <audio controls preload="none" src={n.audioUrl} className="w-60 max-w-full h-9" aria-label={`Voice note${n.audio_seconds ? `, ${mmss(Number(n.audio_seconds))}` : ''}`} />
+                    <div className="flex items-center gap-2">
+                      <audio controls preload="none" src={n.audioUrl} className="w-56 max-w-full h-9" aria-label={`Voice note${n.audio_seconds ? `, ${mmss(Number(n.audio_seconds))}` : ''}`} />
+                      {/* Browser recordings often lack a duration header, so show the length we stored. */}
+                      {n.audio_seconds && <span className={`text-xs tabular-nums ${n.mine ? 'text-blue-100' : 'text-slate-500'}`}>{mmss(Number(n.audio_seconds))}</span>}
+                    </div>
                     {n.transcript_status === 'done' && n.transcript && (
                       <p className={`text-xs italic ${n.mine ? 'text-blue-100' : 'text-slate-600'}`}>“{n.transcript}”</p>
                     )}

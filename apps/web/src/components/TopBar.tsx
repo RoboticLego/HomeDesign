@@ -13,6 +13,7 @@ interface TopBarProps {
   onNavigate: (view: AppView) => void;
   onExportBundle: () => void;
   me: Me | null;
+  unread?: number;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -20,22 +21,23 @@ export const TopBar: React.FC<TopBarProps> = ({
   onNavigate,
   onExportBundle,
   me,
+  unread = 0,
 }) => {
   // Signed-in people get their marketplace pages first; the wizard and
   // Visual4Story stay reachable from inside the studio.
-  const roleItems: { id: AppView; label: string; also?: AppView[] }[] =
+  const roleItems: { id: AppView; label: string; also?: AppView[]; badge?: boolean }[] =
     me?.role === 'retailer'
-      ? [{ id: 'shops', label: 'My shops', also: ['brief-new', 'brief-edit', 'brief', 'proposal'] }, { id: 'billing', label: 'Payments' }]
+      ? [{ id: 'shops', label: 'My shops', also: ['brief-new', 'brief-edit', 'brief', 'proposal'], badge: true }, { id: 'billing', label: 'Payments' }]
       : me?.role === 'designer'
         ? [
             { id: 'board', label: 'Brief board', also: ['board-brief'] },
-            { id: 'my-proposals', label: 'My proposals', also: ['proposal'] },
+            { id: 'my-proposals', label: 'My proposals', also: ['proposal'], badge: true },
             { id: 'billing', label: 'Plans' },
           ]
         : me?.role === 'admin'
           ? [{ id: 'admin', label: 'Review' }]
           : [];
-  const navItems: { id: AppView; label: string; also?: AppView[] }[] = me
+  const navItems: { id: AppView; label: string; also?: AppView[]; badge?: boolean }[] = me
     ? [...roleItems, { id: 'studio', label: 'Studio', also: ['wizard', 'bridge'] }]
     : [
         { id: 'overview', label: 'Overview' },
@@ -72,7 +74,12 @@ export const TopBar: React.FC<TopBarProps> = ({
                     : 'border-transparent text-slate-600 hover:text-slate-900 hover:border-slate-300'
                 }`}
               >
-                {item.label}
+{item.label}
+                {item.badge && unread > 0 && (
+                  <span className="ml-1.5 inline-grid place-items-center min-w-[18px] h-[18px] px-1 rounded-full bg-blue-600 text-white text-[10px] font-semibold align-middle" aria-label={`${unread} unread messages`}>
+                    {unread > 99 ? '99+' : unread}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -134,7 +141,12 @@ export const TopBar: React.FC<TopBarProps> = ({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              {item.label}
+{item.label}
+              {item.badge && unread > 0 && (
+                <span className="ml-1.5 inline-grid place-items-center min-w-[18px] h-[18px] px-1 rounded-full bg-blue-600 text-white text-[10px] font-semibold align-middle" aria-label={`${unread} unread messages`}>
+                  {unread > 99 ? '99+' : unread}
+                </span>
+              )}
             </button>
           );
         })}

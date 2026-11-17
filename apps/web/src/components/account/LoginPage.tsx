@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { GOOGLE_ERRORS, GoogleButton, OrDivider, useGoogleEnabled } from './GoogleButton';
 import { KeyRound, Mail, ShieldCheck } from 'lucide-react';
 import { api } from '../../lib/api';
 import { Alert, Button, Card, CodeInput, Field, inputClass, Page, useAsync } from './ui';
@@ -21,6 +22,17 @@ export const LoginPage: React.FC<{
   const [useRecovery, setUseRecovery] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const { busy, error, setError, run } = useAsync();
+  const google = useGoogleEnabled();
+
+  // Coming back from Google: either an error, or the authenticator step still to do.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const token = params.get('challenge');
+    const err = params.get('error');
+    if (token) setChallenge({ challengeToken: token, method: 'totp', emailHint: '' });
+    if (err) setError(GOOGLE_ERRORS[err] ?? 'Sign-in failed. Please try again.');
+    if (token || err) window.history.replaceState(null, '', '/login');
+  }, []);
 
   const submitPassword = (e: React.FormEvent) => {
     e.preventDefault();
@@ -112,6 +124,12 @@ export const LoginPage: React.FC<{
             <Button type="button" variant="link" onClick={onForgot}>Forgot your password?</Button>
           </div>
         </form>
+        {google && (
+          <div className="mt-5 space-y-5">
+            <OrDivider />
+            <GoogleButton />
+          </div>
+        )}
       </Card>
     </Page>
   );

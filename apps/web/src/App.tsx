@@ -3,7 +3,7 @@ import { AccountPage } from './components/account/AccountPage';
 import { AdminReview } from './components/account/AdminReview';
 import { BillingPage } from './components/account/BillingPage';
 import { ForgotPasswordPage, LoginPage, ResetPasswordPage } from './components/account/LoginPage';
-import { SignupPage } from './components/account/SignupPage';
+import { CompleteProfile, SignupPage } from './components/account/SignupPage';
 import { api, type Me } from './lib/api';
 import type { BriefDetail, ProposalDetail } from './lib/market';
 import { BriefEditor } from './components/market/BriefEditor';
@@ -79,6 +79,23 @@ export default function App() {
   useEffect(() => {
     refreshMe();
   }, [refreshMe]);
+
+  // Unread messages across all brief conversations (badge in the top bar).
+  const [unread, setUnread] = useState(0);
+  useEffect(() => {
+    if (!me?.emailVerified) return setUnread(0);
+    const poll = () => api<{ unread: number }>('/notes/unread').then((r) => setUnread(r.unread)).catch(() => {});
+    poll();
+    const t = setInterval(poll, 30_000);
+    window.addEventListener('shopdesign:notes-read', poll);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener('shopdesign:notes-read', poll);
+    };
+  }, [me?.id, me?.emailVerified, activeView]);
+
+  // Google-created accounts must add their shop or designer details first.
+  const needsProfile = !!me && me.emailVerified && me.profileComplete === false && me.role !== 'admin';
 
   // Pages that need an account fall back to login when signed out.
   const view: AppView = me === null && MEMBER_VIEWS.includes(activeView) ? 'login' : activeView;
@@ -217,6 +234,7 @@ export default function App() {
         activeView={view}
         onNavigate={(v) => nav(v)}
         me={me ?? null}
+        unread={unread}
         onExportBundle={handleExportBundle}
       />
 
@@ -236,6 +254,16 @@ export default function App() {
       )}
 
       <main className="flex-1">
+        {needsProfile && (
+          <CompleteProfile
+            role={me!.role as 'retailer' | 'designer'}
+            onDone={async () => {
+              await refreshMe();
+              nav(me!.role === 'designer' ? 'account' : 'shops');
+            }}
+          />
+        )}
+        {!needsProfile && (<>
         {notice && (
           <div role="status" className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-10 pt-6">
             <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">{notice}</p>
@@ -386,6 +414,7 @@ export default function App() {
             onPay={() => nav('billing')}
           />
         )}
+        </>)}
       </main>
 
       <footer className="border-t border-slate-200 bg-white mt-12">

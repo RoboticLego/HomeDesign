@@ -42,6 +42,9 @@ export interface Me {
     canWork: boolean;
     reason: string | null;
   } | null;
+  profileComplete: boolean;
+  hasPassword: boolean;
+  googleLinked: boolean;
 }
 
 export interface Check {
