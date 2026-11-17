@@ -1,6 +1,6 @@
 commit# ShopDesign — Development Plan 01
 
-_Drafted 2026-11-17 · status: proposal_
+_Drafted 2026-11-17 · updated 2026-11-17 · status: in progress — Phases 0–3 done, Phase 4 built (waiting on a real-hardware test), Phase 5 not started. All work is on `main`._
 
 ## Vision
 
@@ -22,7 +22,7 @@ Accepted designs are installed in the shop and keep running there. Data from the
 - API for the full brief → proposal → accept flow
 - The engine produces the device plan, parts list, ROI and edge configuration (hub Docker setup + ESPHome)
 - Reference edge stack: MQTT, Home Assistant, ESPHome, InfluxDB, Grafana, optional Thread border router and Ollama
-- Branch: `feat/platform-scaffold`
+- Branches `feat/platform-scaffold` (Phases 0–3) and `feat/phase4-edge` (Phase 4), both merged into `main`
 
 ## Phase 1: Accounts and the core marketplace — done (refinements listed below)
 
@@ -119,7 +119,7 @@ Accepted designs are installed in the shop and keep running there. Data from the
 - Set real plan prices ($29 / $79 are placeholders), then run `npm run paypal:setup` and register the webhook against live PayPal.
 - Pro's "Results dashboard" is advertised as coming soon; it arrives in Phase 5.
 
-## Phase 4: Edge deployment (about 3–4 weeks)
+## Phase 4: Edge deployment (about 3–4 weeks) — built; real-hardware test pending
 
 1. **`edge-agent` container:** the shop's AI hub signs up to the platform with a one-time token. (_done_: `apps/edge-agent`; retailers add a hub and get the token on the shop page; the agent enrolls, keeps its credential on the hub and sends a heartbeat every minute)
 2. **Configuration delivery:** after a design is accepted, the hub downloads its generated Docker setup and ESPHome firmware files. (_done_: the heartbeat reply carries the version of the shop's setup; the agent downloads `docker-compose.yml`, one ESPHome config per node and `design.json` into `edge/`, and makes `esphome/secrets.yaml` on the hub from `.env`; the shop page shows whether the hub is up to date)
@@ -131,6 +131,17 @@ Accepted designs are installed in the shop and keep running there. Data from the
 
 **Status:** the whole chain is built and tested with the real containers (edge-init, Mosquitto with TLS and access rules, edge-agent, ESPHome Device Builder) and a simulated node publishing ESPHome's status and firmware messages: it shows as online on the platform. The generated node configs pass ESPHome's own validation (2026.10.2, Wi-Fi and Thread). Still to do: flash and connect a real XIAO ESP32C6.
 
+**Still to do in Phase 4:**
+- Flash a real XIAO ESP32C6 from a downloaded config and see it come online on the platform (the "done when" test).
+- Publish the `edge-agent` image to a registry. Shop hubs currently build it from this repo (`shopdesign/edge-agent:local`), so a hub needs a checkout.
+- Pin the hub stack's images (`esphome:stable`, `home-assistant:stable`, `ollama:latest`, `otbr:latest`) to tested versions. ESPHome's move to Device Builder showed how much a moving tag can change underneath us.
+- InfluxDB still takes its password from `.env` (default `change-me-please`). It is local-only now; let `edge-init` generate it.
+- Home Assistant's MQTT integration is set up by hand (login in `secrets/local.json`); configure it automatically.
+- After `HUB_LAN_IP` changes, the broker needs `docker compose restart mosquitto` to load its new certificate.
+- The agent doesn't apply a downloaded stack itself (that would need the Docker socket); the installer runs `docker compose up -d`.
+- Use the node config hash that ESPHome Device Builder tracks to confirm each node runs the config we delivered.
+- Thread nodes: check end to end that they reach the broker's IPv4 address through the border router.
+
 ## Phase 5: Intelligence and results (ongoing)
 
 - **Gemini:** turn a retailer's free-text goals into a structured brief, summarise voice and text notes, suggest layouts, and match designers to briefs.
@@ -141,7 +152,8 @@ Accepted designs are installed in the shop and keep running there. Data from the
 ## Running alongside every phase
 
 - Tests: unit tests for the engine and integration tests for the API, run against Postgres in Docker
-  - _Done:_ `npm test` runs the engine unit tests and API integration tests (auth, marketplace, files and notes, Google sign-in, payments and admin, rate limits) against Postgres; Playwright covers end-to-end flows.
+  - _Done:_ `npm test` runs the engine unit tests and API integration tests (auth, marketplace, files and notes, Google sign-in, payments and admin, rate limits, hubs and devices) against Postgres, plus the edge-agent's tests (enrollment, config delivery, drift, credential rotation, node watching against a real MQTT broker, `edge-init` secrets and certificates). Playwright covers end-to-end flows, including connecting a hub and installing nodes.
+  - _Done:_ the built edge-agent bundle is started in CI and in its Docker build, and a test keeps `edge/docker-compose.yml` identical to the generated shop stack.
 - GitHub Actions to type-check, build the Docker images and run the tests (_done_: `.github/workflows/ci.yml`)
 - Production deployment, backups and monitoring
 
@@ -153,7 +165,7 @@ Accepted designs are installed in the shop and keep running there. Data from the
 |---|---|---|
 | Who pays | Designers subscribe; platform takes a commission on each design fee | Retailers also pay a listing fee |
 | Matching | Open brief board | Platform matches or assigns briefs |
-| Who installs the hardware | TBD | The designer, a certified installer network, or the retailer |
+| Who installs the hardware | TBD — for now the retailer's account runs the hub setup and the Installation checklist | The designer, a certified installer network, or the retailer |
 
 ## Notes
 
