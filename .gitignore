@@ -21,3 +21,6 @@ edge/secrets/
 edge/mosquitto/config/passwd
 edge/mosquitto/config/acl
 edge/mosquitto/config/certs/
+
+# Claude Code worktrees: separate checkouts, never part of this repo
+.claude/worktrees/
