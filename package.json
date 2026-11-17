@@ -13,7 +13,8 @@
     "lint": "npm run lint --workspaces --if-present",
     "db:up": "docker compose up -d db storage",
     "test": "npm test -w @shopdesign/engine && npm test -w @shopdesign/api && npm test -w @shopdesign/edge-agent",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "edge:compose": "tsx packages/engine/scripts/write-edge-compose.ts"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",

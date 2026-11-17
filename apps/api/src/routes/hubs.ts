@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { pool, query } from '../db';
 import { requireShopOwner } from '../auth/access';
 import { shopEdgeBundle } from '../edgeBundle';
+import { applyDeviceReport, DeviceReport } from './devices';
 import { randomToken, sha256 } from '../auth/crypto';
 import { rateLimit } from '../auth/rateLimit';
 import { HttpError, idParam, parse } from '../validate';
@@ -35,7 +36,7 @@ type HubState = 'awaiting_enrollment' | 'enrollment_expired' | 'online' | 'offli
 
 const HUB_COLUMNS = `h.id, h.shop_id, h.name, h.hardware_model, h.hostname, h.agent_version,
   h.created_at, h.enrolled_at, h.enrollment_expires_at, h.last_seen_at, h.revoked_at,
-  h.config_version, h.config_downloaded_at,
+  h.config_version, h.config_downloaded_at, h.health, h.health_reported_at, h.config_drift, h.credential_rotated_at,
   CASE
     WHEN h.revoked_at IS NOT NULL THEN 'revoked'
     WHEN h.credential_hash IS NULL AND h.enrollment_expires_at > now() THEN 'awaiting_enrollment'
@@ -73,7 +74,9 @@ async function loadHub(shopId: string, hubId: string): Promise<HubRow> {
   return rows[0];
 }
 
-type ConfigState = 'no_design' | 'not_downloaded' | 'current' | 'outdated';
+type ConfigState = 'no_design' | 'not_downloaded' | 'current' | 'modified' | 'outdated';
+
+const hasDrift = (d: { modified?: string[]; missing?: string[] } | null) => !!d && ((d.modified?.length ?? 0) + (d.missing?.length ?? 0)) > 0;
 
 shopHubs.get('/:id/hubs', async (req, res) => {
   const { shop } = await requireShopOwner(req, idParam(req));
@@ -86,7 +89,15 @@ shopHubs.get('/:id/hubs', async (req, res) => {
     rows.map((h) => ({
       ...h,
       latest_config_version: latest,
-      config_state: (!latest ? 'no_design' : !h.config_version ? 'not_downloaded' : h.config_version === latest ? 'current' : 'outdated') as ConfigState,
+      config_state: (!latest
+        ? 'no_design'
+        : !h.config_version
+          ? 'not_downloaded'
+          : h.config_version !== latest
+            ? 'outdated'
+            : hasDrift(h.config_drift)
+              ? 'modified'
+              : 'current') as ConfigState,
     }))
   );
 });
@@ -117,7 +128,7 @@ shopHubs.post('/:id/hubs/:hubId/enrollment-token', async (req, res) => {
   await query(
     `UPDATE edge_hubs
         SET enrollment_token_hash = $2, enrollment_expires_at = now() + make_interval(hours => ${ENROLLMENT_TTL_HOURS}),
-            credential_hash = NULL, enrolled_at = NULL
+            credential_hash = NULL, previous_credential_hash = NULL, enrolled_at = NULL
       WHERE id = $1`,
     [hub.id, hash]
   );
@@ -132,7 +143,8 @@ shopHubs.delete('/:id/hubs/:hubId', async (req, res) => {
   try {
     await client.query('BEGIN');
     await client.query(
-      `UPDATE edge_hubs SET revoked_at = coalesce(revoked_at, now()), enrollment_token_hash = NULL, credential_hash = NULL WHERE id = $1`,
+      `UPDATE edge_hubs SET revoked_at = coalesce(revoked_at, now()), enrollment_token_hash = NULL,
+              credential_hash = NULL, previous_credential_hash = NULL WHERE id = $1`,
       [hub.id]
     );
     await client.query(`UPDATE devices SET hub_id = NULL WHERE hub_id = $1`, [hub.id]);
@@ -188,26 +200,54 @@ edge.post('/enroll', async (req, res) => {
   });
 });
 
-/** The hub calling, from its `Authorization: Bearer sdhk_…` credential. */
+/**
+ * The hub calling, from its `Authorization: Bearer sdhk_…` credential. The
+ * previous credential still works until the hub first uses its new one.
+ */
 export async function requireHub(req: Request) {
   const m = /^Bearer\s+(\S+)$/i.exec(req.get('authorization') ?? '');
   if (!m || !m[1].startsWith(CREDENTIAL_PREFIX)) throw new HttpError(401, 'Hub credential required');
+  const hash = sha256(m[1]);
   const { rows } = await query(
-    `SELECT h.id, h.shop_id, h.name FROM edge_hubs h WHERE h.credential_hash = $1 AND h.revoked_at IS NULL`,
-    [sha256(m[1])]
+    `SELECT h.id, h.shop_id, h.name, h.credential_hash = $1 AS current, h.previous_credential_hash IS NOT NULL AS has_previous
+       FROM edge_hubs h
+      WHERE (h.credential_hash = $1 OR h.previous_credential_hash = $1) AND h.revoked_at IS NULL`,
+    [hash]
   );
-  if (!rows[0]) throw new HttpError(401, 'This hub is not registered. It may have been removed or re-enrolled elsewhere.');
-  return rows[0] as { id: string; shop_id: string; name: string };
+  const hub = rows[0];
+  if (!hub) throw new HttpError(401, 'This hub is not registered. It may have been removed or re-enrolled elsewhere.');
+  // The new credential arrived safely: retire the old one.
+  if (hub.current && hub.has_previous) await query(`UPDATE edge_hubs SET previous_credential_hash = NULL WHERE id = $1 AND credential_hash = $2`, [hub.id, hash]);
+  return { id: hub.id as string, shop_id: hub.shop_id as string, name: hub.name as string, credentialHash: hash };
 }
 
-const Heartbeat = AgentInfo.partial().extend({ uptimeSeconds: z.number().int().nonnegative().optional() });
+// A fresh credential for this hub (the agent rotates every 30 days).
+edge.post('/credential/rotate', async (req, res) => {
+  const hub = await requireHub(req);
+  rateLimit(`hub-rotate:${hub.id}`, 5, 60 * 60_000);
+  const credential = CREDENTIAL_PREFIX + randomToken();
+  // The credential presented becomes the fallback until the new one is used.
+  await query(
+    `UPDATE edge_hubs SET previous_credential_hash = $2, credential_hash = $3, credential_rotated_at = now() WHERE id = $1`,
+    [hub.id, hub.credentialHash, sha256(credential)]
+  );
+  res.json({ hubCredential: credential, rotatedAt: new Date().toISOString() });
+});
+
+const DriftPaths = z.array(z.string().max(160).regex(/^[\w./-]+$/)).max(200);
+const Heartbeat = AgentInfo.partial().extend({
+  uptimeSeconds: z.number().int().nonnegative().optional(),
+  // Managed files edited or missing on the hub. Paths only, never contents.
+  configDrift: z.object({ modified: DriftPaths, missing: DriftPaths }).optional(),
+});
 
 edge.post('/heartbeat', async (req, res) => {
   const hub = await requireHub(req);
   const b = parse(Heartbeat, req.body ?? {});
   await query(
-    `UPDATE edge_hubs SET last_seen_at = now(), agent_version = coalesce($2, agent_version), hostname = coalesce($3, hostname) WHERE id = $1`,
-    [hub.id, b.agentVersion ?? null, b.hostname ?? null]
+    `UPDATE edge_hubs SET last_seen_at = now(), agent_version = coalesce($2, agent_version), hostname = coalesce($3, hostname),
+            config_drift = coalesce($4, config_drift) WHERE id = $1`,
+    [hub.id, b.agentVersion ?? null, b.hostname ?? null, b.configDrift ?? null]
   );
   const bundle = await shopEdgeBundle(hub.shop_id);
   res.json({
@@ -238,10 +278,17 @@ edge.post('/config/downloaded', async (req, res) => {
   if (!bundle || bundle.version !== version) {
     throw new HttpError(409, 'That configuration is out of date. Download the current one.');
   }
-  await query(`UPDATE edge_hubs SET config_version = $2, config_downloaded_at = now() WHERE id = $1`, [hub.id, version]);
+  await query(`UPDATE edge_hubs SET config_version = $2, config_downloaded_at = now(), config_drift = NULL WHERE id = $1`, [hub.id, version]);
   const { rowCount } = await query(
     `UPDATE devices SET hub_id = $1 WHERE shop_id = $2 AND proposal_id = $3 AND hub_id IS DISTINCT FROM $1`,
     [hub.id, hub.shop_id, bundle.proposalId]
   );
   res.json({ ok: true, version, devicesAssigned: rowCount });
+});
+
+// Node status and firmware from the hub's local MQTT broker, plus counts.
+edge.post('/devices', async (req, res) => {
+  const hub = await requireHub(req);
+  const report = parse(DeviceReport, req.body);
+  res.json(await applyDeviceReport(hub, report));
 });

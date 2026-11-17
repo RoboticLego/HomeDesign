@@ -18,9 +18,11 @@ interface Hub {
   enrollment_expires_at: string | null;
   last_seen_at: string | null;
   state: HubState;
-  config_state: 'no_design' | 'not_downloaded' | 'current' | 'outdated';
+  config_state: 'no_design' | 'not_downloaded' | 'current' | 'modified' | 'outdated';
+  config_drift: { modified: string[]; missing: string[] } | null;
   config_version: string | null;
   config_downloaded_at: string | null;
+  health: { brokerConnected: boolean; nodesExpected: number; nodesOnline: number } | null;
 }
 
 /** What the hub has of the shop's accepted design. */
@@ -33,6 +35,15 @@ function configLine(h: Hub): React.ReactNode {
       return h.state === 'online'
         ? 'A new setup from your accepted design is downloading…'
         : 'A new setup from your accepted design is waiting for the hub to come online.';
+    case 'modified': {
+      const files = [...(h.config_drift?.modified ?? []), ...(h.config_drift?.missing ?? [])];
+      return (
+        <span className="text-amber-800">
+          {files.length} file{files.length === 1 ? ' was' : 's were'} changed on the hub (e.g. in ESPHome): {files.slice(0, 3).map((f) => f.replace(/^esphome\//, '')).join(', ')}
+          {files.length > 3 ? '…' : ''}. That's fine for calibration; the next accepted design replaces them and keeps a backup.
+        </span>
+      );
+    }
     case 'current':
       return (
         <>
@@ -154,6 +165,13 @@ export const ShopHubs: React.FC<{ shopId: string }> = ({ shopId }) => {
                       : <>Create a new token to connect this hub.</>}
                 </p>
                 {h.enrolled_at && <p className="text-xs text-slate-600 mt-0.5">{configLine(h)}</p>}
+                {h.state === 'online' && h.health && h.health.nodesExpected > 0 && (
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    {h.health.brokerConnected
+                      ? <>{h.health.nodesOnline} of {h.health.nodesExpected} nodes connected to this hub.</>
+                      : <>The hub can't reach its MQTT broker, so node status is unknown.</>}
+                  </p>
+                )}
               </div>
               <span className={`text-xs font-medium px-2 py-0.5 rounded-full border ${STATE[h.state].className}`}>{STATE[h.state].label}</span>
               <Button variant="link" onClick={() => newToken(h)} disabled={busy}><KeyRound className="w-3.5 h-3.5" aria-hidden /> New token</Button>

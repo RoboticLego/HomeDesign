@@ -339,10 +339,17 @@ proposals.post('/:id/accept', async (req, res) => {
          ON CONFLICT (shop_id, node_id) DO UPDATE SET
            proposal_id = EXCLUDED.proposal_id, role = EXCLUDED.role, label = EXCLUDED.label,
            hardware_stack = EXCLUDED.hardware_stack, protocol = EXCLUDED.protocol,
-           x_percent = EXCLUDED.x_percent, y_percent = EXCLUDED.y_percent, status = 'planned'`,
+           x_percent = EXCLUDED.x_percent, y_percent = EXCLUDED.y_percent, status = 'planned',
+           provisioned_at = NULL, provisioned_by = NULL, status_changed_at = now()`,
         [row.shop_id, p.id, n.id, n.role, n.label, n.hardwareStack, n.protocol, n.xPercent, n.yPercent]
       );
     }
+    // Devices from an earlier design that this one doesn't use.
+    await client.query(
+      `UPDATE devices SET status = 'retired', status_changed_at = now()
+        WHERE shop_id = $1 AND proposal_id IS DISTINCT FROM $2 AND status <> 'retired'`,
+      [row.shop_id, p.id]
+    );
     await client.query('COMMIT');
     res.json({ accepted: p.id, briefId: row.brief_id, devicesPlanned: row.device_plan.nodes?.length ?? 0 });
   } catch (err) {

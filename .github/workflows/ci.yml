@@ -39,6 +39,8 @@ jobs:
         run: npm test -w @shopdesign/api
       - name: edge-agent unit tests
         run: npm test -w @shopdesign/edge-agent
+      - name: edge-agent bundle starts
+        run: npm run test:bundle -w @shopdesign/edge-agent
       - name: Build web and API
         run: npm run build
       - name: Build Docker images

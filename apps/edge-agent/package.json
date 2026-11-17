@@ -6,13 +6,18 @@
   "description": "Runs on the shop's AI hub: enrolls with the platform and reports in.",
   "scripts": {
     "dev": "tsx src/main.ts",
-    "build": "esbuild src/main.ts --bundle --platform=node --target=node22 --format=esm --define:AGENT_VERSION='\"0.1.0\"' --outfile=dist/agent.js",
+    "build": "esbuild src/main.ts --bundle --platform=node --target=node22 --format=esm --minify-syntax --define:AGENT_VERSION='\"0.1.0\"' \"--banner:js=import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);\" --outfile=dist/agent.js",
     "lint": "tsc --noEmit -p .",
-    "test": "tsx --test src/*.test.ts"
+    "test": "tsx --test src/*.test.ts",
+    "test:bundle": "npm run build && node scripts/smoke.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.14.0",
+    "aedes": "0.51.3",
     "esbuild": "^0.25.0",
     "tsx": "^4.21.0"
+  },
+  "dependencies": {
+    "mqtt": "5.16.1"
   }
 }

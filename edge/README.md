@@ -10,13 +10,18 @@ docker compose up -d                      # edge-agent, MQTT, Home Assistant, ES
 docker compose --profile thread up -d     # + Thread border router (Linux only)
 ```
 
-| Service | Port |
-|---|---|
-| Home Assistant | 8123 |
-| ESPHome dashboard | 6052 |
-| Mosquitto (MQTT / WS) | 1883 / 9001 |
-| InfluxDB | 8086 |
-| Grafana | 3001 |
+| Service | Port | Reachable from | Login |
+|---|---|---|---|
+| Mosquitto (MQTT over TLS) | 8883 | shop LAN | per service, see below |
+| Mosquitto (plain MQTT) | 1883 | Docker network only | per service |
+| Home Assistant | 8123 | shop LAN | its own accounts |
+| ESPHome Device Builder | 6052 | shop LAN | `admin` / `secrets/services/esphome-dashboard.password` |
+| Grafana | 3001 | shop LAN | `admin` / `secrets/services/grafana-admin.password` |
+| InfluxDB | 8086 | this computer only | `.env` |
+| Ollama (profile) | 11434 | this computer only | none, hence local only |
+
+`edge/docker-compose.yml` is generated (`npm run edge:compose`) from the same
+code the platform uses for each shop's stack; a test keeps them identical.
 
 ## Connecting the hub to the platform (edge-agent)
 
@@ -65,12 +70,77 @@ and open the ESPHome dashboard (port 6052) to flash each node. If the design
 changes later, the agent downloads the new version; node configs removed from
 the design are deleted, other files you add to `esphome/` are left alone.
 
+## Installing the nodes, and their health
+
+The shop page's **Installation** checklist lists every XIAO node in the design:
+
+1. **To flash** — from the accepted design.
+2. **Flashed** — the installer ticked it after flashing it from the ESPHome
+   dashboard (port 6052), or the hub heard from it first.
+3. **Online / Offline** — reported by the hub. A node shows offline if it
+   drops off, or if the hub itself stops reporting for 3 minutes.
+
+The agent connects to the local broker (`MQTT_URL`, default
+`mqtt://mosquitto:1883`) and subscribes to **only** two topics per node, both
+set up by the generated ESPHome configs:
+
+| Topic | Payload |
+|---|---|
+| `spatialforge/<node>/status` | `online` / `offline` (ESPHome's retained birth and will messages) |
+| `spatialforge/<node>/text_sensor/firmware/state` | ESPHome version, e.g. `2025.10.3` |
+
+Every minute it sends the platform each node's online state, firmware version
+and last-seen time, plus counts (nodes expected / seen / online, unknown nodes,
+whether the broker is reachable, agent uptime). Sensor readings are never
+subscribed to, so they can't leave the shop. While the broker is unreachable
+only the counts are sent, so nodes aren't marked offline because of the hub.
+
 The agent writes here through the `.:/edge` mount, so this folder must be
 writable by the container's user (uid 1000). It only ever writes the paths in
 the table above.
 - `PLATFORM_URL` must be `https://`. For local development against a platform
   on the same machine, use `PLATFORM_URL=http://host.docker.internal:8080` with
   `EDGE_ALLOW_HTTP=true`.
+
+## Security: logins, TLS and secrets
+
+Everything below is created **on the hub** by the one-shot `edge-init`
+container, which runs before the broker on every `docker compose up -d`. None
+of it is sent to the platform.
+
+| File | What |
+|---|---|
+| `secrets/local.json` | Generated passwords: MQTT logins (`edge-agent`, `homeassistant`, `xiao`), ESPHome API key and OTA password, dashboard logins. Kept across runs. |
+| `secrets/mqtt-ca.key` | The hub's own certificate authority. Nodes are flashed with its certificate, so it is kept for good. |
+| `secrets/services/*.password` | Dashboard logins, mounted read-only into ESPHome and Grafana. |
+| `mosquitto/config/passwd`, `acl` | Password hashes (no plain passwords) and who may use which topics. |
+| `mosquitto/config/certs/` | `ca.crt`, and the broker's certificate for `mosquitto`, `localhost` and `HUB_LAN_IP`. Renewed when the IP changes or it nears expiry; the CA stays, so nodes need no reflash. |
+| `esphome/secrets.yaml` | What the node configs' `!secret` values resolve to: Wi-Fi from `.env`, the `xiao` login, OTA password, API key, CA certificate. |
+
+**What the broker allows**
+
+- No anonymous clients. XIAO nodes connect over TLS (8883) with the shared
+  `xiao` login and may only use their own topics (`spatialforge/<client id>/…`)
+  plus Home Assistant and ESPHome discovery.
+- The `edge-agent` login can read only node **status** and **firmware**
+  topics. The broker refuses it sensor readings, so they can't leave the shop
+  even if the agent were compromised.
+- Home Assistant (`homeassistant` login, password in `secrets/local.json`) can
+  use everything; point its MQTT integration at host `mosquitto`, port 1883.
+
+**ESPHome Device Builder** needs its login (above). It also logs in to the
+broker with the `xiao` login from `secrets.yaml` to find nodes; that is
+expected. Its remote-build listener (6055) is not published. Editing node
+files there is fine, e.g. shelf calibration: the shop page shows the hub as
+*modified* (file names only are reported), and the next accepted design
+replaces those files, keeping your edit as `<file>.local-<date>`.
+
+**After changing `HUB_LAN_IP`:** run `docker compose up -d` (a new broker
+certificate is issued) and `docker compose restart mosquitto`.
+
+**Hub credential:** the agent swaps its platform credential for a new one
+every 30 days (`CREDENTIAL_ROTATE_DAYS`). The old one keeps working until the
+new one is first used, so an interrupted rotation can't lock the hub out.
 
 ## Mac mini caveats
 

@@ -9,10 +9,13 @@ COPY apps/web/package.json apps/web/
 COPY apps/edge-agent/package.json apps/edge-agent/
 RUN npm ci --workspace @shopdesign/edge-agent --include-workspace-root
 COPY apps/edge-agent apps/edge-agent
-RUN npm run build -w @shopdesign/edge-agent
+# Build, and fail here if the bundle can't even start.
+RUN npm run test:bundle -w @shopdesign/edge-agent
 
-# No runtime dependencies: the bundle is one file.
+# Dependencies (mqtt) are bundled: the agent is one file.
 FROM node:24-alpine
+# openssl: edge-init issues the hub's MQTT certificates with it.
+RUN apk add --no-cache openssl
 ENV NODE_ENV=production DATA_DIR=/data
 WORKDIR /app
 COPY --from=build /app/apps/edge-agent/dist/agent.js ./agent.js

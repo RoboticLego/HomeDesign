@@ -10,7 +10,14 @@ coverage/
 # Test output
 e2e-results/
 
-# Written by the edge-agent when edge/ is used as a hub
+# Written on the hub when edge/ is used as one (edge-agent, edge-init, ESPHome)
 edge/esphome/*.yaml
+edge/esphome/*.orig
+edge/esphome/.git/
+edge/esphome/.esphome/
 edge/.shopdesign/
 edge/*.orig
+edge/secrets/
+edge/mosquitto/config/passwd
+edge/mosquitto/config/acl
+edge/mosquitto/config/certs/

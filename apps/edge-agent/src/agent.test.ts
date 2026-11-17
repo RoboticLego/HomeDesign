@@ -6,7 +6,8 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
-import { checkHealth, ensureEnrolled, FatalError, loadConfig, readConfigRecord, readState, readStatus, run, syncConfig, type AgentConfig } from './agent';
+import { NodeWatcher } from './nodes';
+import { checkDrift, checkHealth, rotateCredentialIfDue, ensureEnrolled, FatalError, loadConfig, readConfigRecord, readState, readStatus, run, syncConfig, type AgentConfig } from './agent';
 
 // Unit tests against a fake platform. apps/api/test/edge.test.ts runs the
 // agent against the real API.
@@ -45,6 +46,12 @@ async function fakePlatform(): Promise<Fake> {
       return json(200, { heartbeatIntervalSeconds: 60, config: f.bundle && { version: f.bundle.version } });
     }
     if (req.url === '/api/edge/config') return f.bundle ? json(200, f.bundle) : json(404, { error: 'No design' });
+    if (req.url === '/api/edge/credential/rotate') {
+      const cred = `sdhk_rot${++n}`;
+      f.credentials.add(cred); // the old one stays valid (grace), as on the platform
+      return json(200, { hubCredential: cred });
+    }
+    if (req.url === '/api/edge/devices') return json(200, { matched: body.nodes.length, changes: [] });
     if (req.url === '/api/edge/config/downloaded') return json(body.version === f.bundle?.version ? 200 : 409, { ok: true });
     json(404, {});
   });
@@ -208,7 +215,8 @@ describe('configuration delivery', () => {
     assert.match(secrets, /^macmini_mqtt_ip: "192\.168\.1\.20"$/m);
     assert.match(secrets, /^iot_wifi_password: "CHANGE-ME"$/m);
     assert.match(secrets, /^esphome_api_key: "[A-Za-z0-9+/]{43}="$/m);
-    assert.match(logs.join('\n'), /set iot_wifi_password in esphome\/secrets\.yaml/);
+    assert.match(logs.join('\n'), /set iot_wifi_password in \.env/);
+    assert.match(logs.join('\n'), /so edge-init creates them/, 'node login and CA come from edge-init');
     assert.ok(!fake.calls.some((c) => JSON.stringify(c.body).includes('ShopIoT')), 'secrets never sent');
 
     // Same version again: nothing downloaded.
@@ -269,5 +277,103 @@ describe('configuration delivery', () => {
       return (await readStatus(dataDir))?.configVersion === 'aaaaaaaaaaaaaaaa';
     });
     assert.ok(await stat(path.join(edgeDir, 'esphome/xiao_zone_1.yaml')));
+  });
+});
+
+describe('device reports', () => {
+  it('sends node status once a design is on disk, and only counts while the broker is down', async () => {
+    fake.tokens.add('sdhe_one');
+    fake.bundle = bundle('dddddddddddddddd', {
+      'docker-compose.yml': 'x\n',
+      'esphome/xiao_zone_1.yaml': 'y\n',
+      '.shopdesign/design.json': JSON.stringify({ nodes: [{ id: 'xiao-zone-1', esphomeConfig: 'esphome/xiao_zone_1.yaml' }] }),
+    });
+    const watcher = new NodeWatcher();
+    watcher.brokerConnected = true;
+    watcher.handle('spatialforge/xiao_zone_1/status', 'online');
+    watcher.handle('spatialforge/xiao_zone_1/text_sensor/firmware/state', '2025.10.3');
+
+    const stop = new AbortController();
+    const done = run(config({ enrollmentToken: 'sdhe_one' }), { signal: stop.signal, intervalMs: 10, watcher });
+    const reports = () => fake.calls.filter((c) => c.path === '/api/edge/devices');
+    for (let i = 0; i < 300 && reports().length < 2; i++) await new Promise((r) => setTimeout(r, 10));
+    watcher.brokerConnected = false;
+    const before = reports().length;
+    for (let i = 0; i < 300 && reports().length < before + 2; i++) await new Promise((r) => setTimeout(r, 10));
+    stop.abort();
+    await done;
+
+    const first = reports()[0].body;
+    assert.equal(first.nodes[0].nodeId, 'xiao-zone-1');
+    assert.equal(first.nodes[0].online, true);
+    assert.equal(first.nodes[0].firmwareVersion, '2025.10.3');
+    assert.equal(first.summary.nodesOnline, 1);
+    assert.equal(typeof first.summary.uptimeSeconds, 'number');
+    const last = reports().at(-1)!.body;
+    assert.deepEqual(last.nodes, []);
+    assert.equal(last.summary.brokerConnected, false);
+    assert.equal((await readStatus(dataDir))?.nodesOnline, null);
+  });
+});
+
+describe('local edits (drift)', () => {
+  it('reports edited and missing files, then backs edits up when a new design arrives', async () => {
+    fake.tokens.add('sdhe_one');
+    const cfg = config({ enrollmentToken: 'sdhe_one' });
+    const state = await ensureEnrolled(cfg);
+    fake.bundle = bundle('eeeeeeeeeeeeeeee', {
+      'docker-compose.yml': 'v1\n',
+      'esphome/xiao_shelf_1.yaml': 'calibrate: 0\n',
+      'esphome/xiao_old.yaml': 'old\n',
+      '.shopdesign/design.json': '{}\n',
+    });
+    const record = await syncConfig(cfg, state, fake.bundle.version);
+    assert.deepEqual(await checkDrift(edgeDir, record), { modified: [], missing: [] });
+
+    // The installer calibrates a shelf in ESPHome Device Builder and deletes a node.
+    await writeFile(path.join(edgeDir, 'esphome/xiao_shelf_1.yaml'), 'calibrate: 1234\n');
+    await rm(path.join(edgeDir, 'esphome/xiao_old.yaml'));
+    assert.deepEqual(await checkDrift(edgeDir, record), { modified: ['esphome/xiao_shelf_1.yaml'], missing: ['esphome/xiao_old.yaml'] });
+
+    // Reported with the heartbeat: paths only, never contents.
+    const stop = new AbortController();
+    const done = run(cfg, { signal: stop.signal, intervalMs: 10, watcher: new NodeWatcher() });
+    for (let i = 0; i < 200 && !fake.calls.some((c) => c.path === '/api/edge/heartbeat' && c.body.configDrift); i++) await new Promise((r) => setTimeout(r, 10));
+    stop.abort();
+    await done;
+    const beat = fake.calls.find((c) => c.path === '/api/edge/heartbeat' && c.body.configDrift)!;
+    assert.deepEqual(beat.body.configDrift, { modified: ['esphome/xiao_shelf_1.yaml'], missing: ['esphome/xiao_old.yaml'] });
+    assert.ok(!JSON.stringify(beat.body).includes('1234'));
+    assert.equal(await readFile(path.join(edgeDir, 'esphome/xiao_shelf_1.yaml'), 'utf8'), 'calibrate: 1234\n', 'not reverted without a new design');
+
+    // A new design: the design wins, the edit is kept.
+    fake.bundle = bundle('ffffffffffffffff', { 'docker-compose.yml': 'v2\n', 'esphome/xiao_shelf_1.yaml': 'calibrate: 0 # v2\n', '.shopdesign/design.json': '{}\n' });
+    await syncConfig(cfg, state, fake.bundle.version);
+    const files = await readdir(path.join(edgeDir, 'esphome'));
+    const backup = files.find((f) => f.startsWith('xiao_shelf_1.yaml.local-'));
+    assert.ok(backup, files.join(','));
+    assert.equal(await readFile(path.join(edgeDir, 'esphome', backup), 'utf8'), 'calibrate: 1234\n');
+    assert.equal(await readFile(path.join(edgeDir, 'esphome/xiao_shelf_1.yaml'), 'utf8'), 'calibrate: 0 # v2\n');
+    assert.match(logs.join('\n'), /edits are kept as esphome\/xiao_shelf_1\.yaml\.local-/);
+    assert.deepEqual(await checkDrift(edgeDir, await readConfigRecord(dataDir)), { modified: [], missing: [] });
+  });
+});
+
+describe('credential rotation', () => {
+  it('rotates once the credential is 30 days old and keeps using the new one', async () => {
+    fake.tokens.add('sdhe_one');
+    const cfg = config({ enrollmentToken: 'sdhe_one' });
+    const state = await ensureEnrolled(cfg);
+    const same = await rotateCredentialIfDue(cfg, state, Date.parse(state.enrolledAt) + 29 * 86400_000);
+    assert.equal(same, state);
+    assert.ok(!fake.calls.some((c) => c.path === '/api/edge/credential/rotate'));
+
+    const later = Date.parse(state.enrolledAt) + 31 * 86400_000;
+    const next = await rotateCredentialIfDue(cfg, state, later);
+    assert.match(next.hubCredential, /^sdhk_rot/);
+    assert.equal(fake.calls.at(-1)!.auth, `Bearer ${state.hubCredential}`);
+    assert.equal((await readState(dataDir))!.hubCredential, next.hubCredential, 'saved');
+    assert.equal((await stat(path.join(dataDir, 'hub.json'))).mode & 0o777, 0o600);
+    assert.equal(await rotateCredentialIfDue(cfg, next, later + 86400_000), next, 'not again until due');
   });
 });

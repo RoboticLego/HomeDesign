@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { checkHealth, loadConfig, readState, readStatus, run } from '../../edge-agent/src/agent';
+import { NodeWatcher } from '../../edge-agent/src/nodes';
 import { admin, Client, designer, openBrief, retailer, sleep, startApp, type TestEnv } from './helpers';
 
 let env: TestEnv;
@@ -270,5 +271,196 @@ describe('configuration delivery', () => {
       await rm(dataDir, { recursive: true, force: true });
       await rm(edgeDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('installation checklist and health', () => {
+  const summary = (over: Record<string, unknown> = {}) => ({ brokerConnected: true, nodesExpected: 3, nodesSeen: 2, nodesOnline: 1, unknownNodes: 0, uptimeSeconds: 120, ...over });
+
+  it('moves nodes planned -> provisioned -> online -> offline', async () => {
+    const { owner, shop, hub, credential, accept } = await acceptedShopWithHub('inst');
+    await accept();
+    const list = async () => (await owner.get(`/shops/${shop.id}/devices`)).data;
+
+    const start = await list();
+    assert.ok(start.devices.length > 3);
+    assert.ok(start.devices.every((d: any) => d.status === 'planned'));
+    assert.equal(start.summary.planned, start.devices.length);
+    assert.ok(!start.devices.some((d: any) => d.role === 'mac-mini-hub'), 'the hub is not a node to flash');
+    const hubRow = (await env.query(`SELECT id FROM devices WHERE shop_id = $1 AND role = 'mac-mini-hub'`, [shop.id])).rows[0];
+    if (hubRow) assert.equal((await owner.patch(`/shops/${shop.id}/devices/${hubRow.id}`, { flashed: true })).status, 404);
+    const [a, b, c] = start.devices;
+
+    // Installer ticks a node as flashed, and can undo a mistake.
+    assert.equal((await owner.patch(`/shops/${shop.id}/devices/${c.id}`, { flashed: true })).data.status, 'provisioned');
+    assert.equal((await owner.patch(`/shops/${shop.id}/devices/${c.id}`, { flashed: true })).status, 409);
+    assert.equal((await owner.patch(`/shops/${shop.id}/devices/${c.id}`, { flashed: false })).data.status, 'planned');
+    await owner.patch(`/shops/${shop.id}/devices/${c.id}`, { flashed: true });
+    const stranger = await retailer(env, 'inst-stranger');
+    assert.equal((await stranger.get(`/shops/${shop.id}/devices`)).status, 404);
+    assert.equal((await stranger.patch(`/shops/${shop.id}/devices/${c.id}`, { flashed: true })).status, 404);
+
+    // The hub reports: a online, b heard from but offline, c silent.
+    const now = new Date().toISOString();
+    const r = await hubPost(credential, 'devices', {
+      nodes: [
+        { nodeId: a.node_id, seen: true, online: true, firmwareVersion: '2025.10.3', lastSeenAt: now },
+        { nodeId: b.node_id, seen: true, online: false, firmwareVersion: '2025.10.2', lastSeenAt: now },
+        { nodeId: c.node_id, seen: false, online: false, firmwareVersion: null, lastSeenAt: null },
+        { nodeId: 'not-in-design', seen: true, online: true, lastSeenAt: now },
+      ],
+      summary: summary({ temperatureC: 21.5 }),
+    });
+    assert.equal(r.status, 200);
+    const body = (await r.json()) as any;
+    assert.equal(body.matched, 3);
+    assert.deepEqual(body.changes.map((x: any) => `${x.from}->${x.to}`).sort(), ['planned->online', 'planned->provisioned']);
+
+    let now2 = await list();
+    const byId = (id: string) => now2.devices.find((d: any) => d.id === id);
+    assert.equal(byId(a.id).status, 'online');
+    assert.equal(byId(a.id).firmware_version, '2025.10.3');
+    assert.equal(byId(a.id).hub_name, 'Hub');
+    assert.equal(byId(b.id).status, 'provisioned');
+    assert.equal(byId(b.id).marked_by_installer, false, 'detected by the hub');
+    assert.equal(byId(c.id).status, 'provisioned');
+    assert.equal(byId(c.id).marked_by_installer, true);
+    assert.equal(now2.summary.online, 1);
+
+    // Heard from by the hub: the installer can't un-tick it any more.
+    assert.equal((await owner.patch(`/shops/${shop.id}/devices/${b.id}`, { flashed: false })).status, 409);
+
+    // Hub summary is stored, counts only.
+    const h = (await owner.get(`/shops/${shop.id}/hubs`)).data.find((x: any) => x.id === hub.id);
+    assert.equal(h.health.nodesOnline, 1);
+    assert.equal(h.health.temperatureC, undefined, 'unknown fields are dropped');
+
+    // a drops off.
+    await hubPost(credential, 'devices', { nodes: [{ nodeId: a.node_id, seen: true, online: false, lastSeenAt: now }], summary: summary({ nodesOnline: 0 }) });
+    now2 = await list();
+    assert.equal(byId(a.id).status, 'offline');
+    assert.equal(byId(a.id).firmware_version, '2025.10.3', 'firmware kept');
+
+    // Back online, then the hub goes quiet: shown offline after 3 minutes.
+    await hubPost(credential, 'devices', { nodes: [{ nodeId: a.node_id, seen: true, online: true, lastSeenAt: new Date().toISOString() }], summary: summary() });
+    now2 = await list();
+    assert.equal(byId(a.id).status, 'online');
+    await env.query(`UPDATE devices SET last_seen_at = now() - interval '10 minutes' WHERE id = $1`, [a.id]);
+    now2 = await list();
+    assert.equal(byId(a.id).status, 'offline');
+
+    // Bad reports.
+    assert.equal((await hubPost(credential, 'devices', { nodes: [], summary: { nodesOnline: -1 } })).status, 400);
+    assert.equal((await hubPost('sdhk_nope', 'devices', { nodes: [], summary: summary() })).status, 401);
+  });
+
+  it("a hub can't change another shop's devices", async () => {
+    const a = await acceptedShopWithHub('inst-a');
+    await a.accept();
+    const nodeId = (await a.owner.get(`/shops/${a.shop.id}/devices`)).data.devices[0].node_id;
+    const other = await retailer(env, 'inst-b');
+    const shopB = (await other.post('/shops', { name: 'Other', shopType: 'Café' })).data;
+    const credB = (await enroll((await other.post(`/shops/${shopB.id}/hubs`, { name: 'B' })).data.enrollmentToken)).data.hubCredential;
+    const r = await hubPost(credB, 'devices', { nodes: [{ nodeId, seen: true, online: true, lastSeenAt: new Date().toISOString() }], summary: summary() });
+    assert.equal(((await r.json()) as any).matched, 0);
+    assert.ok((await a.owner.get(`/shops/${a.shop.id}/devices`)).data.devices.every((d: any) => d.status === 'planned'));
+  });
+
+  it('the real agent turns a node online from MQTT status', async () => {
+    const { owner, shop, accept } = await acceptedShopWithHub('inst-agent');
+    await accept();
+    const { enrollmentToken } = (await owner.post(`/shops/${shop.id}/hubs`, { name: 'Agent hub' })).data;
+    const dataDir = await mkdtemp(path.join(os.tmpdir(), 'edge-agent-inst-'));
+    const edgeDir = await mkdtemp(path.join(os.tmpdir(), 'edge-dir-inst-'));
+    try {
+      const cfg = {
+        ...loadConfig({ PLATFORM_URL: env.api.replace(/\/api$/, ''), EDGE_ALLOW_HTTP: 'true', ENROLLMENT_TOKEN: enrollmentToken, DATA_DIR: dataDir, EDGE_DIR: edgeDir }, '0.3.0-test'),
+        log: () => {},
+      };
+      const devices = (await owner.get(`/shops/${shop.id}/devices`)).data.devices;
+      const target = devices.find((d: any) => d.role === 'zone-mmwave') ?? devices[0];
+      const watcher = new NodeWatcher();
+      watcher.brokerConnected = true;
+      const esphomeName = target.node_id.replace(/[^a-z0-9_]/gi, '_').toLowerCase();
+      watcher.handle(`spatialforge/${esphomeName}/status`, 'online');
+      watcher.handle(`spatialforge/${esphomeName}/text_sensor/firmware/state`, '2025.10.3');
+
+      const stop = new AbortController();
+      const done = run(cfg, { signal: stop.signal, intervalMs: 20, watcher });
+      let row: any;
+      for (let i = 0; i < 250; i++) {
+        row = (await owner.get(`/shops/${shop.id}/devices`)).data.devices.find((d: any) => d.id === target.id);
+        if (row.status === 'online') break;
+        await sleep(20);
+      }
+      stop.abort();
+      await done;
+      assert.equal(row.status, 'online');
+      assert.equal(row.firmware_version, '2025.10.3');
+      assert.equal(row.hub_name, 'Agent hub');
+    } finally {
+      await rm(dataDir, { recursive: true, force: true });
+      await rm(edgeDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('security', () => {
+  it('rotates hub credentials with a grace period for the old one', async () => {
+    const owner = await retailer(env, 'rot');
+    const shop = (await owner.post('/shops', { name: 'Rot', shopType: 'Café' })).data;
+    const { enrollmentToken, hub } = (await owner.post(`/shops/${shop.id}/hubs`, { name: 'Hub' })).data;
+    const old = (await enroll(enrollmentToken)).data.hubCredential;
+
+    const r = await hubPost(old, 'credential/rotate', {});
+    assert.equal(r.status, 200);
+    const fresh = ((await r.json()) as any).hubCredential;
+    assert.match(fresh, /^sdhk_/);
+    assert.notEqual(fresh, old);
+
+    // Lost reply? The old credential still works until the new one is used.
+    assert.equal((await beat(old)).status, 200);
+    assert.equal((await beat(fresh)).status, 200);
+    assert.equal((await beat(old)).status, 401, 'retired once the new one was used');
+    const row = (await env.query(`SELECT previous_credential_hash, credential_rotated_at FROM edge_hubs WHERE id = $1`, [hub.id])).rows[0];
+    assert.equal(row.previous_credential_hash, null);
+    assert.ok(row.credential_rotated_at);
+
+    // Removing the hub cuts off both.
+    const again = ((await (await hubPost(fresh, 'credential/rotate', {})).json()) as any).hubCredential;
+    await owner.del(`/shops/${shop.id}/hubs/${hub.id}`);
+    assert.equal((await beat(fresh)).status, 401);
+    assert.equal((await beat(again)).status, 401);
+  });
+
+  it('shows local edits on the hub as "modified" until the next download', async () => {
+    const { owner, shop, credential, accept } = await acceptedShopWithHub('drift');
+    await accept();
+    const { config } = (await (await beat(credential)).json()) as any;
+    await hubPost(credential, 'config/downloaded', { version: config.version });
+    const state = async () => (await owner.get(`/shops/${shop.id}/hubs`)).data[0];
+    assert.equal((await state()).config_state, 'current');
+
+    const send = (configDrift: unknown) =>
+      fetch(`${env.api}/edge/heartbeat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${credential}` },
+        body: JSON.stringify({ agentVersion: '0.4.0', configDrift }),
+      });
+    assert.equal((await send({ modified: ['esphome/xiao_shelf_fx_2.yaml'], missing: [] })).status, 200);
+    let h = await state();
+    assert.equal(h.config_state, 'modified');
+    assert.deepEqual(h.config_drift.modified, ['esphome/xiao_shelf_fx_2.yaml']);
+
+    assert.equal((await send({ modified: ['../../etc/passwd x'], missing: [] })).status, 400, 'paths only');
+    assert.equal((await send({ modified: [], missing: [] })).status, 200);
+    assert.equal((await state()).config_state, 'current');
+
+    await send({ modified: [], missing: ['esphome/xiao_zone_1.yaml'] });
+    assert.equal((await state()).config_state, 'modified');
+    await hubPost(credential, 'config/downloaded', { version: config.version });
+    h = await state();
+    assert.equal(h.config_state, 'current', 'a fresh download clears it');
+    assert.equal(h.config_drift, null);
   });
 });

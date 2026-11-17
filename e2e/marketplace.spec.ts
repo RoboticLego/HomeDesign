@@ -88,6 +88,51 @@ test('retailer and designer complete a project; admin oversees it', async ({ bro
     await expect(D.getByRole('region', { name: /Chat with/ }).getByText('Yes, the back wall is free.')).toBeVisible();
   });
 
+  await test.step('retailer connects the hub and installs the nodes', async () => {
+    await nav(R, 'My shops');
+    const hubs = R.getByRole('region', { name: 'AI hub' });
+    await hubs.getByRole('button', { name: 'Add hub' }).click();
+    await hubs.getByLabel('Hub name').fill('Back office Mac mini');
+    await hubs.getByRole('button', { name: 'Create enrollment token' }).click();
+    const token = (await hubs.locator('pre').innerText()).match(/ENROLLMENT_TOKEN=(sdhe_\S+)/)![1];
+
+    // What the edge-agent on the hub does: enroll, download the setup, report nodes.
+    const enrolled = await R.request.post('/api/edge/enroll', { data: { enrollmentToken: token, agentVersion: '0.3.0', hostname: 'macmini' } });
+    const auth = { Authorization: `Bearer ${(await enrolled.json()).hubCredential}` };
+    const bundle = await (await R.request.get('/api/edge/config', { headers: auth })).json();
+    expect(bundle.files.some((f: { path: string }) => f.path === 'docker-compose.yml')).toBe(true);
+    expect((await R.request.post('/api/edge/config/downloaded', { headers: auth, data: { version: bundle.version } })).status()).toBe(200);
+
+    const install = R.getByRole('region', { name: 'Installation' });
+    await R.reload();
+    await nav(R, 'My shops');
+    await expect(install.getByText(/^0$/)).toBeVisible();
+    const first = install.getByRole('row').nth(1);
+    const label = (await first.locator('td').first().locator('p').first().innerText()).trim();
+    await install.getByRole('checkbox', { name: `${label} flashed` }).check();
+    await expect(first.getByText('Flashed', { exact: true })).toBeVisible();
+
+    const design = JSON.parse(bundle.files.find((f: { path: string }) => f.path === '.shopdesign/design.json').content);
+    const node = design.nodes.find((n: { label: string }) => n.label === label);
+    const now = new Date().toISOString();
+    expect((await R.request.post('/api/edge/devices', {
+      headers: auth,
+      data: {
+        nodes: [{ nodeId: node.id, seen: true, online: true, firmwareVersion: '2025.10.3', lastSeenAt: now }],
+        summary: { brokerConnected: true, nodesExpected: design.nodes.filter((n: { esphomeConfig: string | null }) => n.esphomeConfig).length, nodesSeen: 1, nodesOnline: 1, unknownNodes: 0, uptimeSeconds: 60 },
+      },
+    })).status()).toBe(200);
+    await R.reload();
+    await nav(R, 'My shops');
+    await expect(first.getByText('Online', { exact: true })).toBeVisible();
+    await expect(first.getByText('2025.10.3')).toBeVisible();
+    await expect(install.getByRole('checkbox', { name: `${label} flashed` })).toBeDisabled();
+    await expect(install.getByText(/^1$/)).toBeVisible();
+    await expect(R.getByText(/1 of \d+ nodes connected to this hub/)).toBeVisible();
+    await expect(install.getByText('Mac mini Local AI Hub')).toHaveCount(0);
+    await R.screenshot({ path: 'e2e-results/installation.png', fullPage: true });
+  });
+
   await test.step('admin sees both people with usage', async () => {
     await A.getByRole('tab', { name: 'Users' }).click();
     await A.getByLabel('Search users').fill(retailerEmail);

@@ -1,7 +1,9 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { access, chmod, constants, copyFile, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { loadLocalSecrets, SECRET_ENV, writeEsphomeSecrets } from './hubSecrets';
+import { expectedNodes, NodeWatcher, watchBroker } from './nodes';
 
 // edge-agent: runs on the shop's AI hub, next to the rest of the edge stack.
 //
@@ -15,6 +17,10 @@ import path from 'node:path';
 // .shopdesign/design.json. It also keeps esphome/secrets.yaml, which is
 // made on the hub from .env values and never sent anywhere. Applying the new
 // stack (`docker compose up -d`) and flashing nodes is left to the installer.
+//
+// It also watches the nodes on the local MQTT broker (status and firmware
+// topics only — see nodes.ts) and sends POST /api/edge/devices with each
+// node's online state, firmware version and a few counts. No sensor data.
 //
 // Errors the agent can't fix itself (bad token, hub removed on the platform)
 // are "fatal": it says what to do in the log and in DATA_DIR/status.json, then
@@ -31,6 +37,12 @@ export interface AgentConfig {
   edgeDir: string;
   /** Values for esphome/secrets.yaml; they stay on the hub. */
   localSecrets: Record<string, string>;
+  /** Local broker the XIAO nodes publish to; null turns node watching off. */
+  mqttUrl: string | null;
+  mqttUsername: string | null;
+  mqttPassword: string | null;
+  /** Ask for a new hub credential when the current one is this old. */
+  credentialRotateDays: number;
   log: (msg: string) => void;
 }
 
@@ -39,7 +51,15 @@ export interface ConfigRecord {
   version: string;
   proposalId: string;
   files: string[];
+  /** SHA-256 of each file as written, to notice local edits. */
+  hashes?: Record<string, string>;
   downloadedAt: string;
+}
+
+/** Managed files changed or removed on the hub since the download (paths only). */
+export interface ConfigDrift {
+  modified: string[];
+  missing: string[];
 }
 
 export interface HubState {
@@ -50,6 +70,8 @@ export interface HubState {
   shopName: string;
   hubCredential: string;
   enrolledAt: string;
+  /** When hubCredential was issued (enrollment or the last rotation). */
+  credentialIssuedAt?: string;
   /** SHA-256 of the token used, so a new ENROLLMENT_TOKEN triggers re-enrollment. */
   enrollmentTokenSha: string;
 }
@@ -63,6 +85,8 @@ export interface AgentStatus {
   heartbeatIntervalSeconds: number;
   configVersion: string | null;
   configDownloadedAt: string | null;
+  nodesExpected: number | null;
+  nodesOnline: number | null;
   updatedAt: string;
 }
 
@@ -101,6 +125,10 @@ export function loadConfig(env: NodeJS.ProcessEnv, agentVersion: string): AgentC
         .map(([key, name]) => [key, env[name]?.trim() ?? ''])
         .filter(([, v]) => v)
     ),
+    mqttUrl: env.MQTT_URL?.trim() || null,
+    mqttUsername: env.MQTT_USERNAME?.trim() || 'edge-agent',
+    mqttPassword: env.MQTT_PASSWORD || null,
+    credentialRotateDays: Number(env.CREDENTIAL_ROTATE_DAYS) > 0 ? Number(env.CREDENTIAL_ROTATE_DAYS) : 30,
     log: (msg) => console.log(`${new Date().toISOString()} ${msg}`),
   };
 }
@@ -209,10 +237,16 @@ export interface HeartbeatReply {
 
 /** One heartbeat. Returns the interval the platform asks for and the config version. */
 export async function heartbeat(cfg: AgentConfig, state: HubState, startedAt: number): Promise<HeartbeatReply> {
+  const drift = await checkDrift(cfg.edgeDir, await readConfigRecord(cfg.dataDir).catch(() => null)).catch(() => null);
   const { status, data } = await post(
     cfg,
     'heartbeat',
-    { agentVersion: cfg.agentVersion, hostname: cfg.hostname, uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000) },
+    {
+      agentVersion: cfg.agentVersion,
+      hostname: cfg.hostname,
+      uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),
+      ...(drift ? { configDrift: drift } : {}),
+    },
     state.hubCredential
   );
   if (status === 200) {
@@ -231,17 +265,6 @@ export async function heartbeat(cfg: AgentConfig, state: HubState, startedAt: nu
 
 // Only these paths may be written, so a bad bundle can't touch anything else.
 const ALLOWED_PATH = /^(docker-compose\.yml|esphome\/[a-z0-9_]{1,64}\.yaml|\.shopdesign\/design\.json)$/;
-const SECRETS_FILE = 'esphome/secrets.yaml';
-
-/** secrets.yaml key -> .env variable. */
-const SECRET_ENV: Record<string, string> = {
-  iot_wifi_ssid: 'IOT_WIFI_SSID',
-  iot_wifi_password: 'IOT_WIFI_PASSWORD',
-  macmini_mqtt_ip: 'HUB_LAN_IP',
-  thread_dataset_tlv: 'THREAD_DATASET_TLV',
-};
-const PLACEHOLDER = 'CHANGE-ME';
-
 interface BundleFile {
   path: string;
   content: string;
@@ -254,47 +277,6 @@ async function exists(file: string) {
 
 async function readText(file: string) {
   return readFile(file, 'utf8').catch(() => null);
-}
-
-/**
- * esphome/secrets.yaml for the node configs' !secret values. Values set in
- * .env win; anything else already in the file is kept; the API key is made
- * here once. Returns the keys still needing a real value.
- */
-export async function writeLocalSecrets(cfg: AgentConfig): Promise<string[]> {
-  const file = path.join(cfg.edgeDir, SECRETS_FILE);
-  const lines = (await readText(file))?.split('\n') ?? [
-    '# Local secrets for the ESPHome node configs, kept on this hub only.',
-    '# Written by the ShopDesign edge-agent from edge/.env; edit freely.',
-  ];
-  while (lines.length && lines[lines.length - 1] === '') lines.pop();
-  const values = new Map<string, string>();
-  for (const l of lines) {
-    const m = /^([a-z0-9_]+):\s*(.*)$/.exec(l);
-    if (m) values.set(m[1], m[2].replace(/^"(.*)"$/, '$1'));
-  }
-  const want: Record<string, string> = {
-    ...Object.fromEntries(Object.keys(SECRET_ENV).map((k) => [k, values.get(k) || PLACEHOLDER])),
-    esphome_api_key: values.get('esphome_api_key') || randomBytes(32).toString('base64'),
-    ...cfg.localSecrets,
-  };
-  let changed = !(await exists(file));
-  for (const [key, value] of Object.entries(want)) {
-    const line = `${key}: ${JSON.stringify(value)}`;
-    const i = lines.findIndex((l) => l.startsWith(`${key}:`));
-    if (i === -1) lines.push(line);
-    else if (lines[i] !== line) lines[i] = line;
-    else continue;
-    changed = true;
-  }
-  if (changed) {
-    await mkdir(path.dirname(file), { recursive: true });
-    const tmp = `${file}.${process.pid}.tmp`;
-    await writeFile(tmp, lines.join('\n') + '\n', { mode: 0o600 });
-    await chmod(tmp, 0o600);
-    await rename(tmp, file);
-  }
-  return Object.entries(want).filter(([k, v]) => v === PLACEHOLDER && !(k === 'thread_dataset_tlv')).map(([k]) => k);
 }
 
 /**
@@ -323,12 +305,23 @@ export async function syncConfig(cfg: AgentConfig, state: HubState, latest: stri
   }
 
   const managed = new Set(current?.files ?? []);
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15);
+  const backups: string[] = [];
+  // A managed file edited on the hub (e.g. in ESPHome Device Builder): the
+  // accepted design wins, but the edit is kept next to it.
+  const keepLocalEdit = async (rel: string, before: string | null) => {
+    const written = current?.hashes?.[rel];
+    if (before === null || !written || sha256(before) === written) return;
+    await copyFile(path.join(cfg.edgeDir, rel), path.join(cfg.edgeDir, `${rel}.local-${stamp}`));
+    backups.push(`${rel}.local-${stamp}`);
+  };
   for (const f of files) {
     const target = path.join(cfg.edgeDir, f.path);
     const before = await readText(target);
     if (before === f.content) continue;
     // Keep a copy of a file we didn't write (e.g. the starting docker-compose.yml).
     if (before !== null && !managed.has(f.path) && !(await exists(`${target}.orig`))) await copyFile(target, `${target}.orig`);
+    if (managed.has(f.path)) await keepLocalEdit(f.path, before);
     await mkdir(path.dirname(target), { recursive: true });
     const tmp = `${target}.${process.pid}.tmp`;
     await writeFile(tmp, f.content, { mode: 0o644 });
@@ -337,23 +330,87 @@ export async function syncConfig(cfg: AgentConfig, state: HubState, latest: stri
   // Node configs dropped from the design.
   const next = new Set(files.map((f) => f.path));
   for (const old of managed) {
-    if (!next.has(old) && ALLOWED_PATH.test(old) && old.startsWith('esphome/')) await unlink(path.join(cfg.edgeDir, old)).catch(() => {});
+    if (!next.has(old) && ALLOWED_PATH.test(old) && old.startsWith('esphome/')) {
+      await keepLocalEdit(old, await readText(path.join(cfg.edgeDir, old)));
+      await unlink(path.join(cfg.edgeDir, old)).catch(() => {});
+    }
   }
 
-  const missing = await writeLocalSecrets(cfg);
+  const missing = await writeEsphomeSecrets(cfg.edgeDir, cfg.localSecrets);
 
   const ack = await post(cfg, 'config/downloaded', { version: data.version }, state.hubCredential);
   if (ack.status !== 200) throw new Error(ack.data.error ?? `Config confirmation failed with HTTP ${ack.status}.`);
 
-  const record: ConfigRecord = { version: data.version, proposalId: data.proposalId, files: [...next], downloadedAt: new Date().toISOString() };
+  const record: ConfigRecord = {
+    version: data.version,
+    proposalId: data.proposalId,
+    files: [...next],
+    hashes: Object.fromEntries(files.map((f) => [f.path, f.sha256])),
+    downloadedAt: new Date().toISOString(),
+  };
+  if (backups.length) cfg.log(`The new design replaced files edited on this hub; the edits are kept as ${backups.join(', ')}.`);
   await writeJson(configRecordPath(cfg.dataDir), record, 0o600);
   const nodes = files.filter((f) => f.path.startsWith('esphome/')).length;
   cfg.log(
     `Downloaded the shop's configuration (version ${data.version}): hub stack and ${nodes} ESPHome node config${nodes === 1 ? '' : 's'}. ` +
       'Run `docker compose up -d` in the edge folder to apply it.'
   );
-  if (missing.length) cfg.log(`Before flashing nodes, set ${missing.join(', ')} in esphome/secrets.yaml (or the matching values in .env).`);
+  const fromInit = missing.filter((k) => ['ota_password', 'mqtt_node_password', 'mqtt_ca_cert'].includes(k));
+  const fromEnv = missing.filter((k) => !fromInit.includes(k));
+  if (fromEnv.length) cfg.log(`Before flashing nodes, set ${fromEnv.join(', ')} in .env (or esphome/secrets.yaml).`);
+  if (fromInit.length) cfg.log('Node logins and the broker certificate are missing: run `docker compose up -d` so edge-init creates them.');
   return record;
+}
+
+/**
+ * Swaps the hub credential for a fresh one once it is credentialRotateDays
+ * old. The platform accepts the old one until the new one is first used, so
+ * a failure between the reply and the save below just means another try.
+ */
+export async function rotateCredentialIfDue(cfg: AgentConfig, state: HubState, now = Date.now()): Promise<HubState> {
+  const issued = Date.parse(state.credentialIssuedAt ?? state.enrolledAt);
+  if (now - issued < cfg.credentialRotateDays * 86400_000) return state;
+  const { status, data } = await post(cfg, 'credential/rotate', {}, state.hubCredential);
+  if (status === 401) throw new FatalError('The platform no longer recognises this hub. Get a new enrollment token from the shop page.');
+  if (status !== 200) throw new Error(data.error ?? `Credential rotation failed with HTTP ${status}.`);
+  const next: HubState = { ...state, hubCredential: data.hubCredential, credentialIssuedAt: new Date(now).toISOString() };
+  await writeJson(statePath(cfg.dataDir), next, 0o600);
+  cfg.log('Rotated the hub credential.');
+  return next;
+}
+
+/** Which managed files differ from what was downloaded (null: nothing to compare). */
+export async function checkDrift(edgeDir: string, record: ConfigRecord | null): Promise<ConfigDrift | null> {
+  if (!record?.hashes) return null;
+  const drift: ConfigDrift = { modified: [], missing: [] };
+  for (const [rel, hash] of Object.entries(record.hashes)) {
+    const text = await readText(path.join(edgeDir, rel));
+    if (text === null) drift.missing.push(rel);
+    else if (sha256(text) !== hash) drift.modified.push(rel);
+  }
+  return drift;
+}
+
+// ---------------------------------------------------------------- device health
+
+/**
+ * Sends each design node's status and firmware, plus counts. Skipped until a
+ * design has been downloaded. While the broker is unreachable only the counts
+ * go out, so the platform doesn't mark every node offline because of the hub.
+ */
+export async function reportDevices(cfg: AgentConfig, state: HubState, watcher: NodeWatcher, startedAt: number) {
+  const expected = await expectedNodes(cfg.edgeDir);
+  if (!expected) return null;
+  const { nodes, summary } = watcher.report(expected);
+  const { status, data } = await post(
+    cfg,
+    'devices',
+    { nodes: summary.brokerConnected ? nodes : [], summary: { ...summary, uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000) } },
+    state.hubCredential
+  );
+  if (status === 401) throw new FatalError('The platform no longer recognises this hub. Get a new enrollment token from the shop page.');
+  if (status !== 200) throw new Error(data.error ?? `Device report failed with HTTP ${status}.`);
+  return summary;
 }
 
 // ---------------------------------------------------------------- main loop
@@ -365,6 +422,8 @@ export interface RunOptions {
   maxRetryMs?: number;
   /** Override the heartbeat interval (tests). */
   intervalMs?: number;
+  /** Use this watcher instead of connecting to MQTT_URL (tests). */
+  watcher?: NodeWatcher;
 }
 
 const sleep = (ms: number, signal?: AbortSignal) =>
@@ -385,13 +444,22 @@ export async function run(cfg: AgentConfig, opts: RunOptions = {}): Promise<void
   let status: AgentStatus = {
     state: 'starting', message: null, hubId: null, shopName: null, lastHeartbeatAt: null,
     heartbeatIntervalSeconds: DEFAULT_INTERVAL_SECONDS, configVersion: null, configDownloadedAt: null,
-    updatedAt: new Date().toISOString(),
+    nodesExpected: null, nodesOnline: null, updatedAt: new Date().toISOString(),
   };
   const report = async (patch: Partial<AgentStatus>) => {
     status = { ...status, ...patch, updatedAt: new Date().toISOString() };
     await writeJson(statusPath(cfg.dataDir), status, 0o644).catch((e) => cfg.log(`Could not write status file: ${e.message}`));
   };
   await report({});
+
+  const watcher = opts.watcher ?? new NodeWatcher();
+  // The broker login comes from edge-init (secrets/local.json) unless MQTT_PASSWORD is set.
+  const mqttPassword = cfg.mqttPassword ?? (cfg.mqttUrl ? (await loadLocalSecrets(cfg.edgeDir).catch(() => null))?.mqtt['edge-agent'] ?? null : null);
+  if (!opts.watcher && cfg.mqttUrl && !mqttPassword) cfg.log('No MQTT login found in secrets/local.json yet; run `docker compose up -d` so edge-init creates it.');
+  const broker = !opts.watcher && cfg.mqttUrl
+    ? watchBroker(watcher, { url: cfg.mqttUrl, username: cfg.mqttUsername, password: mqttPassword, log: cfg.log })
+    : null;
+  if (!opts.watcher && !cfg.mqttUrl) cfg.log('MQTT_URL is not set, so node status is not reported.');
 
   let state: HubState | null = null;
   let retryMs = retryBaseMs;
@@ -402,18 +470,34 @@ export async function run(cfg: AgentConfig, opts: RunOptions = {}): Promise<void
       const interval = beat.intervalSeconds;
       if (status.state !== 'ok') cfg.log(`Connected to ${cfg.platformUrl} — reporting in every ${interval}s.`);
       await report({ hubId: state.hubId, shopName: state.shopName, lastHeartbeatAt: new Date().toISOString(), heartbeatIntervalSeconds: interval });
-      // A config problem mustn't stop the heartbeat: report it and try again next time.
+      // Config and device problems mustn't stop the heartbeat: report them and try again next time.
       let config: ConfigRecord | null = null;
-      let configError: string | null = null;
+      let problem: string | null = null;
+      try {
+        state = await rotateCredentialIfDue(cfg, state);
+      } catch (err) {
+        if (err instanceof FatalError) throw err;
+        problem = `Credential not rotated: ${(err as Error).message}`;
+      }
       try {
         config = await syncConfig(cfg, state, beat.configVersion);
       } catch (err) {
         if (err instanceof FatalError) throw err;
         config = await readConfigRecord(cfg.dataDir).catch(() => null);
-        configError = (err as Error).message;
-        if (configError !== status.message) cfg.log(`Configuration not updated: ${configError}`);
+        problem ??= `Configuration not updated: ${(err as Error).message}`;
       }
-      await report({ state: 'ok', message: configError, configVersion: config?.version ?? null, configDownloadedAt: config?.downloadedAt ?? null });
+      let nodes = null;
+      try {
+        nodes = await reportDevices(cfg, state, watcher, startedAt);
+      } catch (err) {
+        if (err instanceof FatalError) throw err;
+        problem ??= `Node status not sent: ${(err as Error).message}`;
+      }
+      if (problem && problem !== status.message) cfg.log(problem);
+      await report({
+        state: 'ok', message: problem, configVersion: config?.version ?? null, configDownloadedAt: config?.downloadedAt ?? null,
+        nodesExpected: nodes?.nodesExpected ?? null, nodesOnline: nodes?.brokerConnected ? nodes.nodesOnline : null,
+      });
       retryMs = retryBaseMs;
       await sleep(opts.intervalMs ?? interval * 1000, signal);
     } catch (err) {
@@ -431,6 +515,7 @@ export async function run(cfg: AgentConfig, opts: RunOptions = {}): Promise<void
       retryMs = Math.min(retryMs * 2, maxRetryMs);
     }
   }
+  await broker?.close();
 }
 
 /** For the container HEALTHCHECK: healthy if a heartbeat succeeded recently. */

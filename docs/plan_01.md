@@ -123,11 +123,13 @@ Accepted designs are installed in the shop and keep running there. Data from the
 
 1. **`edge-agent` container:** the shop's AI hub signs up to the platform with a one-time token. (_done_: `apps/edge-agent`; retailers add a hub and get the token on the shop page; the agent enrolls, keeps its credential on the hub and sends a heartbeat every minute)
 2. **Configuration delivery:** after a design is accepted, the hub downloads its generated Docker setup and ESPHome firmware files. (_done_: the heartbeat reply carries the version of the shop's setup; the agent downloads `docker-compose.yml`, one ESPHome config per node and `design.json` into `edge/`, and makes `esphome/secrets.yaml` on the hub from `.env`; the shop page shows whether the hub is up to date)
-3. **Installation checklist:** the installer flashes each XIAO node, and its status moves from planned to provisioned to online.
-4. **Health reporting:** device status and firmware versions are reported back to the platform. Only summary figures leave the shop, never raw sensor data.
-5. **Security:** MQTT logins with TLS, plus secret handling.
+3. **Installation checklist:** the installer flashes each XIAO node, and its status moves from planned to provisioned to online. (_done_: the shop page's Installation checklist; the installer ticks each node as flashed, or the hub detects it; online/offline come from the hub)
+4. **Health reporting:** device status and firmware versions are reported back to the platform. Only summary figures leave the shop, never raw sensor data. (_done_: the agent watches only each node's status and firmware MQTT topics and sends per-node status, firmware and counts every minute)
+5. **Security:** MQTT logins with TLS, plus secret handling. (_done_: `edge-init` creates the hub's MQTT logins, certificate authority and broker certificate, ESPHome keys and dashboard logins, all kept on the hub; the broker refuses anonymous clients, nodes use TLS on 8883, and access rules limit the agent to status and firmware topics; ESPHome Device Builder, Grafana need logins and InfluxDB/Ollama are local-only; local edits on the hub are reported as drift and backed up when a new design replaces them; hub credentials rotate every 30 days)
 
 **Done when** an accepted design ends with real XIAO nodes showing as online on the platform.
+
+**Status:** the whole chain is built and tested with the real containers (edge-init, Mosquitto with TLS and access rules, edge-agent, ESPHome Device Builder) and a simulated node publishing ESPHome's status and firmware messages: it shows as online on the platform. The generated node configs pass ESPHome's own validation (2026.10.2, Wi-Fi and Thread). Still to do: flash and connect a real XIAO ESP32C6.
 
 ## Phase 5: Intelligence and results (ongoing)
 
