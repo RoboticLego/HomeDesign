@@ -1,0 +1,6 @@
+{
+  "name": "SpatialForge — XIAO ESP32C6 & Mac mini Spatial Configurator",
+  "description": "Spatial hardware configurator, live BOM & ROI engine, and Visual4Story narrative prompt bridge for XIAO ESP32C6 + Mac mini smart spaces.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
