@@ -6,6 +6,7 @@ import { uploadFile, type UploadedFile } from '../../lib/upload';
 import { money, shortDate, type BriefRow, type Shop } from '../../lib/market';
 import { Alert, Button, Card, Field, inputClass, useAsync } from '../account/ui';
 import { ProductCatalog } from '../studio/ProductCatalog';
+import { ShopHubs } from './ShopHubs';
 import { BriefBadge, MarketPage } from './StatusBadge';
 
 interface Props {
@@ -216,6 +217,8 @@ const ShopPanel: React.FC<{
       </section>
 
       <ShopPhotos shopId={shop.id} />
+
+      <ShopHubs shopId={shop.id} />
 
       <section aria-labelledby="catalog-h" className="space-y-3">
         <h3 id="catalog-h" className="font-display text-sm font-semibold text-slate-900">Product catalog</h3>

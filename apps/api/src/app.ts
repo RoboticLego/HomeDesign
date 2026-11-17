@@ -6,6 +6,7 @@ import { admin } from './routes/admin';
 import { auth } from './routes/auth';
 import { files } from './routes/files';
 import { google } from './routes/google';
+import { edge, shopHubs } from './routes/hubs';
 import { notes } from './routes/notes';
 import { payments } from './routes/payments';
 import { signup } from './routes/signup';
@@ -36,7 +37,8 @@ export function createApp() {
   app.use('/api/admin', admin);
   app.use('/api/payments', payments);
   app.use('/api/users', users);
-  app.use('/api/shops', shops);
+  app.use('/api/shops', shopHubs, shops);
+  app.use('/api/edge', edge);
   app.use('/api/briefs', briefs);
   app.use('/api/proposals', proposals);
   app.use('/api/engine', engine);

@@ -322,7 +322,7 @@ proposals.post('/:id/accept', async (req, res) => {
     const row = rows[0];
     if (!row) throw new HttpError(409, 'Proposal not found or brief no longer open');
 
-    await client.query(`UPDATE proposals SET status = 'accepted' WHERE id = $1`, [p.id]);
+    await client.query(`UPDATE proposals SET status = 'accepted', accepted_at = now() WHERE id = $1`, [p.id]);
     const rejected = await client.query<{ email: string }>(
       `UPDATE proposals pr SET status = 'rejected' FROM users u
         WHERE pr.brief_id = $1 AND pr.id <> $2 AND pr.status = 'submitted' AND u.id = pr.designer_id

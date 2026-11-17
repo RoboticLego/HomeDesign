@@ -9,3 +9,8 @@ coverage/
 
 # Test output
 e2e-results/
+
+# Written by the edge-agent when edge/ is used as a hub
+edge/esphome/*.yaml
+edge/.shopdesign/
+edge/*.orig

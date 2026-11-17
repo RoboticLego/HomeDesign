@@ -5,6 +5,7 @@ import {
   buildCalculationResult,
   generateDockerComposeYaml,
   generateEsphomeYaml,
+  esphomeNodes,
   type SensorNode,
   type SpaceConfigInput,
 } from '@shopdesign/engine';
@@ -19,11 +20,11 @@ type Plan = ReturnType<typeof buildCalculationResult>;
 
 // The ESL access point runs OpenEPaperLink firmware, so it gets no ESPHome file.
 function withEdgeConfig(config: SpaceConfigInput, result: Plan) {
-  const edgeNodes = result.nodes.filter((n) => n.role !== 'mac-mini-hub' && n.role !== 'esl-gateway');
+  const edgeNodes = esphomeNodes(result.nodes);
   return {
     ...result,
     edgeConfig: {
-      hubDockerCompose: generateDockerComposeYaml(config, result.macMini),
+      hubDockerCompose: generateDockerComposeYaml(config, result.macMini, { protocol: result.rfProtocolRule.primaryProtocol }),
       esphome: Object.fromEntries(
         edgeNodes.map((n) => [n.id, generateEsphomeYaml(n, result.rfProtocolRule.primaryProtocol)])
       ),

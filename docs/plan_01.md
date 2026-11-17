@@ -121,8 +121,8 @@ Accepted designs are installed in the shop and keep running there. Data from the
 
 ## Phase 4: Edge deployment (about 3–4 weeks)
 
-1. **`edge-agent` container:** the shop's AI hub signs up to the platform with a one-time token.
-2. **Configuration delivery:** after a design is accepted, the hub downloads its generated Docker setup and ESPHome firmware files.
+1. **`edge-agent` container:** the shop's AI hub signs up to the platform with a one-time token. (_done_: `apps/edge-agent`; retailers add a hub and get the token on the shop page; the agent enrolls, keeps its credential on the hub and sends a heartbeat every minute)
+2. **Configuration delivery:** after a design is accepted, the hub downloads its generated Docker setup and ESPHome firmware files. (_done_: the heartbeat reply carries the version of the shop's setup; the agent downloads `docker-compose.yml`, one ESPHome config per node and `design.json` into `edge/`, and makes `esphome/secrets.yaml` on the hub from `.env`; the shop page shows whether the hub is up to date)
 3. **Installation checklist:** the installer flashes each XIAO node, and its status moves from planned to provisioned to online.
 4. **Health reporting:** device status and firmware versions are reported back to the platform. Only summary figures leave the shop, never raw sensor data.
 5. **Security:** MQTT logins with TLS, plus secret handling.

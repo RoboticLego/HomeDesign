@@ -451,8 +451,18 @@ export function buildCalculationResult(
   };
 }
 
+/** ESPHome device name for a node; also its config file name (<name>.yaml). */
+export function esphomeNodeName(node: Pick<SensorNode, 'id'>): string {
+  return node.id.replace(/[^a-z0-9_]/gi, '_').toLowerCase();
+}
+
+/** Nodes that run ESPHome (the hub itself and the ESL access point don't). */
+export function esphomeNodes<T extends Pick<SensorNode, 'role'>>(nodes: T[]): T[] {
+  return nodes.filter((n) => n.role !== 'mac-mini-hub' && n.role !== 'esl-gateway');
+}
+
 export function generateEsphomeYaml(node: SensorNode, protocol: RadioProtocol): string {
-  const safeId = node.id.replace(/[^a-z0-9_]/gi, '_').toLowerCase();
+  const safeId = esphomeNodeName(node);
   const networkBlock =
     protocol === 'Thread (802.15.4)'
       ? `openthread:
@@ -611,62 +621,145 @@ ${sensorBlock}
 `;
 }
 
-export function generateDockerComposeYaml(config: SpaceConfigInput, macMini: MacMiniSpec): string {
-  const safeName = config.projectName
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/(^-|-$)/g, '');
+export interface HubComposeOptions {
+  /** Radio protocol of the XIAO nodes; Thread adds the border-router profile. */
+  protocol?: RadioProtocol;
+  /** Shown in the header, e.g. "proposal 1a2b… accepted 17 Nov 2026". */
+  designRef?: string;
+}
 
+/**
+ * The shop's hub stack (edge/docker-compose.yml). Same services and volume
+ * names as the reference stack, so swapping it in keeps the hub's data —
+ * including the edge-agent's credential. Secrets come from edge/.env.
+ */
+export function generateDockerComposeYaml(config: SpaceConfigInput, macMini: MacMiniSpec, opts: HubComposeOptions = {}): string {
   const includeOllama = macMini.ramGb >= 24 || config.intents.queueForecasting;
+  const thread = opts.protocol === 'Thread (802.15.4)';
+  const title = config.projectName.replace(/[\r\n]+/g, ' ');
 
-  return `# Mac mini Local AI Hub Stack — ${config.projectName}
-# Target Hardware: ${macMini.model}
+  return `# ShopDesign hub stack — ${title}
+# Target hardware: ${macMini.model}${opts.designRef ? `\n# Design: ${opts.designRef}` : ''}
+#
+# Managed by the ShopDesign edge-agent: it rewrites this file when a new design
+# is accepted. Put local settings in .env, not here. Apply with:
+#   docker compose up -d${thread ? '\n#   docker compose --profile thread up -d   # + Thread border router (Linux host only)' : ''}${includeOllama ? '\n#   docker compose --profile ollama up -d   # + containerised Ollama (Linux/NVIDIA hosts)' : ''}
+
+name: shopdesign-edge
 
 services:
+  # Reports to the platform and downloads this shop's configuration.
+  edge-agent:
+    image: \${EDGE_AGENT_IMAGE:-shopdesign/edge-agent:local}
+    restart: unless-stopped
+    environment:
+      PLATFORM_URL: \${PLATFORM_URL:?Set PLATFORM_URL in .env}
+      ENROLLMENT_TOKEN: \${ENROLLMENT_TOKEN:-}
+      HUB_HARDWARE_MODEL: \${HUB_HARDWARE_MODEL:-}
+      HUB_LAN_IP: \${HUB_LAN_IP:-}
+      IOT_WIFI_SSID: \${IOT_WIFI_SSID:-}
+      IOT_WIFI_PASSWORD: \${IOT_WIFI_PASSWORD:-}
+      THREAD_DATASET_TLV: \${THREAD_DATASET_TLV:-}
+      EDGE_ALLOW_HTTP: \${EDGE_ALLOW_HTTP:-false}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - edge-agent-data:/data
+      - .:/edge
+
   mosquitto:
     image: eclipse-mosquitto:2.0
-    container_name: ${safeName}-mqtt
     restart: unless-stopped
     ports:
       - "1883:1883"
       - "9001:9001"
     volumes:
-      - ./mosquitto/config:/mosquitto/config
-      - ./mosquitto/data:/mosquitto/data
+      - ./mosquitto/config:/mosquitto/config:ro
+      - mosquitto-data:/mosquitto/data
 
   homeassistant:
     image: ghcr.io/home-assistant/home-assistant:stable
-    container_name: ${safeName}-hass
-    restart: unless-stopped
-    network_mode: host
-    volumes:
-      - ./hass-config:/config
-      - /etc/localtime:/etc/localtime:ro
-    depends_on:
-      - mosquitto
-${
-  includeOllama
-    ? `
-  ollama:
-    image: ollama/ollama:latest
-    container_name: ${safeName}-ollama
     restart: unless-stopped
     ports:
-      - "11434:11434"
-    volumes:
-      - ./ollama-models:/root/.ollama
+      - "8123:8123"
     environment:
-      - OLLAMA_KEEP_ALIVE=24h
-`
-    : ''
-}
+      TZ: \${TZ:-UTC}
+    volumes:
+      - hass-config:/config
+    depends_on:
+      - mosquitto
+
+  # Builds and OTA-flashes firmware for the XIAO ESP32C6 nodes in ./esphome.
+  esphome:
+    image: ghcr.io/esphome/esphome:stable
+    restart: unless-stopped
+    ports:
+      - "6052:6052"
+    volumes:
+      - ./esphome:/config
+
   influxdb:
     image: influxdb:2.7
-    container_name: ${safeName}-telemetry
     restart: unless-stopped
     ports:
       - "8086:8086"
+    environment:
+      DOCKER_INFLUXDB_INIT_MODE: setup
+      DOCKER_INFLUXDB_INIT_USERNAME: \${INFLUX_USER:-shopdesign}
+      DOCKER_INFLUXDB_INIT_PASSWORD: \${INFLUX_PASSWORD:-change-me-please}
+      DOCKER_INFLUXDB_INIT_ORG: shopdesign
+      DOCKER_INFLUXDB_INIT_BUCKET: telemetry
     volumes:
-      - ./influxdb-data:/var/lib/influxdb2
+      - influx-data:/var/lib/influxdb2
+
+  grafana:
+    image: grafana/grafana-oss:11.6.0
+    restart: unless-stopped
+    ports:
+      - "3001:3000"
+    volumes:
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      - influxdb
+${
+  thread
+    ? `
+  # Thread border router: needs USB passthrough of the RCP dongle and host
+  # networking, so Linux hosts only. On a Mac mini use a standalone border router.
+  otbr:
+    profiles: ["thread"]
+    image: openthread/otbr:latest
+    restart: unless-stopped
+    privileged: true
+    network_mode: host
+    devices:
+      - \${THREAD_RCP_DEVICE:-/dev/ttyACM0}:/dev/ttyACM0
+    command: --radio-url spinel+hdlc+uart:///dev/ttyACM0
+`
+    : ''
+}${
+  includeOllama
+    ? `
+  # This design uses local forecasting. On a Mac mini run Ollama natively
+  # (Docker on macOS has no Metal GPU) and set OLLAMA_URL in .env instead.
+  ollama:
+    profiles: ["ollama"]
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    ports:
+      - "11434:11434"
+    environment:
+      OLLAMA_KEEP_ALIVE: 24h
+    volumes:
+      - ollama-models:/root/.ollama
+`
+    : ''
+}
+volumes:
+  edge-agent-data:
+  mosquitto-data:
+  hass-config:
+  influx-data:
+  grafana-data:${includeOllama ? '\n  ollama-models:' : ''}
 `;
 }

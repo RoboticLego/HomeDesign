@@ -37,10 +37,14 @@ jobs:
         run: npm test -w @shopdesign/engine
       - name: API integration tests (fake Google, PayPal, speech-to-text)
         run: npm test -w @shopdesign/api
+      - name: edge-agent unit tests
+        run: npm test -w @shopdesign/edge-agent
       - name: Build web and API
         run: npm run build
       - name: Build Docker images
-        run: docker compose build api web
+        run: |
+          docker compose build api web
+          docker build -f apps/edge-agent/Dockerfile -t shopdesign/edge-agent:ci .
 
   e2e:
     name: Browser tests
