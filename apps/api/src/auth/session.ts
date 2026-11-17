@@ -70,7 +70,7 @@ export async function loadSession(req: Request, _res: Response, next: NextFuncti
     const { rows } = await query(
       `UPDATE sessions s SET last_seen_at = now()
          FROM users u
-        WHERE s.token_hash = $1 AND s.expires_at > now() AND u.id = s.user_id
+        WHERE s.token_hash = $1 AND s.expires_at > now() AND u.id = s.user_id AND u.suspended_at IS NULL
         RETURNING s.id AS session_id, u.id, u.email, u.display_name, u.role, u.email_verified_at`,
       [sha256(token)]
     );

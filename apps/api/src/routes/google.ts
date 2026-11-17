@@ -154,9 +154,9 @@ google.get('/callback', async (req, res) => {
   }
 
   // 1) already linked  2) same verified email → link  3) new account (needs a role)
-  let user = (await query(`SELECT id, email, role, totp_enabled_at FROM users WHERE google_sub = $1`, [claims.sub])).rows[0];
+  let user = (await query(`SELECT id, email, role, totp_enabled_at, suspended_at FROM users WHERE google_sub = $1`, [claims.sub])).rows[0];
   if (!user) {
-    const byEmail = (await query(`SELECT id, email, role, totp_enabled_at, google_sub FROM users WHERE lower(email) = $1`, [claims.email])).rows[0];
+    const byEmail = (await query(`SELECT id, email, role, totp_enabled_at, google_sub, suspended_at FROM users WHERE lower(email) = $1`, [claims.email])).rows[0];
     if (byEmail && !byEmail.google_sub) {
       await query(`UPDATE users SET google_sub = $2, email_verified_at = coalesce(email_verified_at, now()) WHERE id = $1`, [byEmail.id, claims.sub]);
       sendMail(byEmail.email, 'Google sign-in added to your ShopDesign account', 'You can now sign in to ShopDesign with Google. If this wasn\'t you, reset your password and contact support.').catch(() => {});
@@ -176,6 +176,8 @@ google.get('/callback', async (req, res) => {
   } else {
     await query(`UPDATE users SET email_verified_at = coalesce(email_verified_at, now()) WHERE id = $1`, [user.id]);
   }
+
+  if (user.suspended_at) return fail(res, 'account-suspended');
 
   if (user.totp_enabled_at) {
     // Second factor still required: hand over to the normal login challenge.

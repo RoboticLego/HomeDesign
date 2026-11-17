@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Type-check, unit + API tests, build
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: shopdesign
+          POSTGRES_PASSWORD: shopdesign
+          POSTGRES_DB: shopdesign_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U shopdesign" --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://shopdesign:shopdesign@localhost:5432/shopdesign_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Type-check (engine, api, web)
+        run: npm run lint
+      - name: Engine unit tests
+        run: npm test -w @shopdesign/engine
+      - name: API integration tests (fake Google, PayPal, speech-to-text)
+        run: npm test -w @shopdesign/api
+      - name: Build web and API
+        run: npm run build
+      - name: Build Docker images
+        run: docker compose build api web
+
+  e2e:
+    name: Browser tests
+    runs-on: ubuntu-latest
+    needs: check
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: shopdesign
+          POSTGRES_PASSWORD: shopdesign
+          POSTGRES_DB: shopdesign_e2e
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U shopdesign" --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      DATABASE_URL: postgres://shopdesign:shopdesign@localhost:5432/shopdesign_e2e
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: e2e-results
+          path: e2e-results/
+          retention-days: 7

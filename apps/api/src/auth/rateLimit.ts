@@ -5,7 +5,12 @@ import { HttpError } from '../validate';
 
 const buckets = new Map<string, { count: number; resetAt: number }>();
 
-export function rateLimit(key: string, max: number, windowMs: number) {
+// Automated tests create many accounts from one address; they raise limits with
+// RATE_LIMIT_SCALE (e.g. 100). Never set it in production.
+const SCALE = Math.max(1, Number(process.env.RATE_LIMIT_SCALE ?? 1));
+
+export function rateLimit(key: string, maxPerWindow: number, windowMs: number) {
+  const max = maxPerWindow * SCALE;
   const now = Date.now();
   const bucket = buckets.get(key);
   if (!bucket || bucket.resetAt <= now) {

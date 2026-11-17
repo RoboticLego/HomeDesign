@@ -35,7 +35,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             { id: 'billing', label: 'Plans' },
           ]
         : me?.role === 'admin'
-          ? [{ id: 'admin', label: 'Review' }]
+          ? [{ id: 'admin', label: 'Admin' }]
           : [];
   const navItems: { id: AppView; label: string; also?: AppView[]; badge?: boolean }[] = me
     ? [...roleItems, { id: 'studio', label: 'Studio', also: ['wizard', 'bridge'] }]

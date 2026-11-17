@@ -185,7 +185,9 @@ async function recordCapture(orderId: string, expectedPayerId?: string) {
   const status = cap.completed && amountOk ? 'captured' : 'failed';
   if (cap.completed && !amountOk) console.error('[payments] capture mismatch', { paymentId: pay.id, cap });
   const upd = await query(
-    `UPDATE payments SET status = $2, capture_id = $3, updated_at = now() WHERE id = $1 AND status <> 'captured' RETURNING *`,
+    `UPDATE payments SET status = $2, capture_id = $3, updated_at = now(),
+            payout_status = CASE WHEN $2 = 'captured' THEN 'due' ELSE payout_status END
+      WHERE id = $1 AND status <> 'captured' RETURNING *`,
     [pay.id, status, cap.captureId]
   );
   return upd.rows[0] ?? pay;
@@ -199,6 +201,29 @@ payments.post('/orders/confirm', async (req, res) => {
   const pay = await recordCapture(orderId, user.id);
   if (pay.status !== 'captured') throw new HttpError(402, 'The payment did not go through. No money was taken.');
   res.json({ payment: { id: pay.id, status: pay.status, amount: pay.amount, currency: pay.currency } });
+});
+
+// ------------------------------------------------------------------ designer earnings
+
+payments.get('/earnings', async (req, res) => {
+  const user = requireRole(req, 'designer');
+  const { rows } = await query(
+    `SELECT pay.id, pay.amount, pay.platform_fee, pay.designer_amount, pay.currency, pay.status, pay.payout_status,
+            pay.paid_out_at, pay.updated_at, b.title AS brief_title
+       FROM payments pay JOIN proposals p ON p.id = pay.proposal_id JOIN briefs b ON b.id = p.brief_id
+      WHERE pay.designer_id = $1 AND pay.status IN ('captured', 'refunded')
+      ORDER BY pay.updated_at DESC`,
+    [user.id]
+  );
+  const profile = await query(`SELECT payout_email FROM designer_profiles WHERE user_id = $1`, [user.id]);
+  res.json({ payoutEmail: profile.rows[0]?.payout_email ?? null, payments: rows });
+});
+
+payments.put('/payout-email', async (req, res) => {
+  const user = requireRole(req, 'designer');
+  const { email } = parse(z.object({ email: z.string().trim().toLowerCase().email().max(254) }), req.body);
+  await query(`UPDATE designer_profiles SET payout_email = $2 WHERE user_id = $1`, [user.id, email]);
+  res.json({ payoutEmail: email });
 });
 
 // ------------------------------------------------------------------ PayPal webhook
@@ -233,7 +258,14 @@ payments.post('/paypal/webhook', async (req, res) => {
     case 'PAYMENT.CAPTURE.REFUNDED':
     case 'PAYMENT.CAPTURE.REVERSED': {
       const captureId = r.links?.find((l: any) => l.rel === 'up')?.href?.split('/').pop() ?? r.id;
-      await query(`UPDATE payments SET status = 'refunded', updated_at = now() WHERE capture_id = $1`, [captureId]);
+      // A refund cancels a payout that hasn't happened yet. If the designer was
+      // already paid, payout_status stays 'paid' and the admin page flags it.
+      await query(
+        `UPDATE payments SET status = 'refunded', updated_at = now(),
+                payout_status = CASE WHEN payout_status = 'due' THEN 'not_due' ELSE payout_status END
+          WHERE capture_id = $1`,
+        [captureId]
+      );
       break;
     }
   }

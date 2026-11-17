@@ -103,12 +103,13 @@ auth.post('/login', async (req, res) => {
   rateLimit(`login-email:${email}`, 8, 15 * 60_000);
 
   const { rows } = await query(
-    `SELECT id, email, password_hash, totp_enabled_at FROM users WHERE lower(email) = $1`,
+    `SELECT id, email, password_hash, totp_enabled_at, suspended_at FROM users WHERE lower(email) = $1`,
     [email]
   );
   const user = rows[0];
   const ok = await verifyPassword(password, user?.password_hash ?? (await getDummyHash()));
   if (!user || !user.password_hash || !ok) throw new HttpError(401, 'Email or password is incorrect');
+  if (user.suspended_at) throw new HttpError(403, 'This account has been suspended. Contact support.');
 
   // Password is only the first factor. Every login needs a second one.
   const method: 'totp' | 'email' = user.totp_enabled_at ? 'totp' : 'email';

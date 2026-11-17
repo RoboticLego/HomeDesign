@@ -42,5 +42,6 @@ export const GOOGLE_ERRORS: Record<string, string> = {
   'google-cancelled': 'Google sign-in was cancelled.',
   'google-state': 'That Google sign-in link expired. Please try again.',
   'google-failed': "We couldn't verify your Google account. Make sure its email address is verified, then try again.",
+  'account-suspended': 'This account has been suspended. Contact support.',
   'google-other-account': 'This email already belongs to an account linked to a different Google login. Sign in with your password instead.',
 };

@@ -5,7 +5,9 @@ import type { PaymentProvider, ProviderCapture, ProviderSubscription, Subscripti
 // PayPal REST API v1 (subscriptions, webhooks) and v2 (checkout orders).
 // PAYPAL_ENV=sandbox (default) or live.
 
-const BASE = process.env.PAYPAL_ENV === 'live' ? 'https://api-m.paypal.com' : 'https://api-m.sandbox.paypal.com';
+const BASE =
+  process.env.PAYPAL_API_BASE ?? // tests point this at a fake PayPal
+  (process.env.PAYPAL_ENV === 'live' ? 'https://api-m.paypal.com' : 'https://api-m.sandbox.paypal.com');
 const CLIENT_ID = process.env.PAYPAL_CLIENT_ID;
 const CLIENT_SECRET = process.env.PAYPAL_CLIENT_SECRET;
 const WEBHOOK_ID = process.env.PAYPAL_WEBHOOK_ID;

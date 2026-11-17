@@ -10,7 +10,7 @@ interface Detail {
   checks: (Check & { detail: Record<string, unknown> })[];
 }
 
-export const AdminReview: React.FC = () => {
+export const AdminReview: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
   const [status, setStatus] = useState<Status>('pending_review');
   const [rows, setRows] = useState<Row[] | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
@@ -19,7 +19,7 @@ export const AdminReview: React.FC = () => {
   useEffect(() => { setRows(null); setSelected(null); load(); }, [status]);
 
   return (
-    <Page title="Designer review" width="max-w-6xl" subtitle="Automated checks are evidence, not a verdict. Compare registry details with the application before deciding.">
+    <Wrap embedded={embedded}>
       <div className="flex flex-wrap gap-2 mb-6" role="tablist">
         {(['pending_review', 'unverified', 'approved', 'rejected'] as Status[]).map((s) => (
           <button
@@ -57,9 +57,21 @@ export const AdminReview: React.FC = () => {
         </Card>
         {selected && <ReviewDetail id={selected} onDecided={() => { setSelected(null); load(); }} />}
       </div>
-    </Page>
+    </Wrap>
   );
 };
+
+const Wrap: React.FC<{ embedded: boolean; children: React.ReactNode }> = ({ embedded, children }) =>
+  embedded ? (
+    <div>
+      <p className="mb-6 text-sm text-slate-600">Automated checks are evidence, not a verdict. Compare registry details with the application before deciding.</p>
+      {children}
+    </div>
+  ) : (
+    <Page title="Designer review" width="max-w-6xl" subtitle="Automated checks are evidence, not a verdict. Compare registry details with the application before deciding.">
+      {children}
+    </Page>
+  );
 
 const ReviewDetail: React.FC<{ id: string; onDecided: () => void }> = ({ id, onDecided }) => {
   const [d, setD] = useState<Detail | null>(null);

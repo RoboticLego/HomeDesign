@@ -11,9 +11,12 @@
     "dev:api": "npm run dev -w @shopdesign/api",
     "build": "npm run build -w @shopdesign/web && npm run build -w @shopdesign/api",
     "lint": "npm run lint --workspaces --if-present",
-    "db:up": "docker compose up -d db storage"
+    "db:up": "docker compose up -d db storage",
+    "test": "npm test -w @shopdesign/engine && npm test -w @shopdesign/api",
+    "test:e2e": "playwright test"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.1",
     "typescript": "^7.0.2"
   }
 }

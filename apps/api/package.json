@@ -10,7 +10,8 @@
     "migrate": "tsx --env-file-if-exists=../../.env src/migrate-cli.ts",
     "lint": "tsc --noEmit",
     "promote-admin": "tsx --env-file-if-exists=../../.env src/admin-cli.ts",
-    "paypal:setup": "tsx --env-file-if-exists=../../.env src/paypal-setup-cli.ts"
+    "paypal:setup": "tsx --env-file-if-exists=../../.env src/paypal-setup-cli.ts",
+    "test": "tsx --test --test-concurrency=1 test/*.test.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1170.0",

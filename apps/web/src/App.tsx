@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AccountPage } from './components/account/AccountPage';
-import { AdminReview } from './components/account/AdminReview';
+import { AdminConsole } from './components/admin/AdminConsole';
 import { BillingPage } from './components/account/BillingPage';
 import { ForgotPasswordPage, LoginPage, ResetPasswordPage } from './components/account/LoginPage';
 import { CompleteProfile, SignupPage } from './components/account/SignupPage';
@@ -363,7 +363,7 @@ export default function App() {
           />
         )}
         {me && view === 'billing' && <BillingPage me={me} onAccount={() => setActiveView('account')} />}
-        {me?.role === 'admin' && view === 'admin' && <AdminReview />}
+        {me?.role === 'admin' && view === 'admin' && <AdminConsole />}
 
         {/* Marketplace: retailers */}
         {me?.role === 'retailer' && view === 'shops' && (

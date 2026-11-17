@@ -32,12 +32,22 @@ function ensureBucket() {
   }));
 }
 
+// STORAGE_DRIVER=memory (automated tests): objects live in this process only.
+const memory = process.env.STORAGE_DRIVER === 'memory' ? new Map<string, Buffer>() : null;
+
 export async function putObject(key: string, body: Buffer, contentType: string) {
+  if (memory) return void memory.set(key, body);
   await ensureBucket();
   await client.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: body, ContentType: contentType }));
 }
 
 export async function getObject(key: string): Promise<{ body: Readable; contentLength?: number }> {
+  if (memory) {
+    const buf = memory.get(key);
+    if (!buf) throw new Error('NoSuchKey');
+    const { Readable } = await import('node:stream');
+    return { body: Readable.from([buf]), contentLength: buf.length };
+  }
   const out = await client.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
   return { body: out.Body as Readable, contentLength: out.ContentLength };
 }
