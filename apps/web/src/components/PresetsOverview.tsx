@@ -12,7 +12,7 @@ import {
   TrendingUp,
   Wrench,
 } from 'lucide-react';
-import { SPACE_PRESETS } from '../data/presets';
+import { AUTONOMOUS_PRESETS, SPACE_PRESETS } from '../data/presets';
 import { buildCalculationResult } from '@shopdesign/engine';
 import { SpaceConfigInput, SpacePreset } from '@shopdesign/engine';
 
@@ -30,7 +30,6 @@ export const PresetsOverview: React.FC<PresetsOverviewProps> = ({
   onLoadPreset,
 }) => {
   const [heroImgError, setHeroImgError] = useState(false);
-  const [presetImgErrors, setPresetImgErrors] = useState<Record<string, boolean>>({});
 
   return (
     <div className="max-w-[1440px] mx-auto px-6 lg:px-10 py-10 lg:py-14 space-y-16">
@@ -159,86 +158,31 @@ export const PresetsOverview: React.FC<PresetsOverviewProps> = ({
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-          {SPACE_PRESETS.map((preset) => {
-            const calc = buildCalculationResult(preset.config);
-            const hasImgError = presetImgErrors[preset.id];
-            return (
-              <article
-                key={preset.id}
-                className="bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col"
-              >
-                <div className="aspect-video bg-slate-100 border-b border-slate-200 overflow-hidden">
-                  {!hasImgError ? (
-                    <img
-                      src={preset.thumbnailUrl}
-                      alt={`${preset.title} interior architectural reference`}
-                      referrerPolicy="no-referrer"
-                      onError={() =>
-                        setPresetImgErrors((prev) => ({ ...prev, [preset.id]: true }))
-                      }
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex flex-col items-center justify-center p-6 text-slate-500 bg-slate-100">
-                      <Layers className="w-8 h-8 mb-2" aria-hidden="true" />
-                      <span className="text-xs font-medium">{preset.title}</span>
-                    </div>
-                  )}
-                </div>
+          {SPACE_PRESETS.map((preset) => (
+            <PresetCard key={preset.id} preset={preset} onLoadPreset={onLoadPreset} />
+          ))}
+        </div>
+      </section>
 
-                <div className="p-6 flex-1 flex flex-col justify-between space-y-6">
-                  <div className="space-y-2.5">
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 tabular-nums">
-                      <span>{preset.config.spaceType}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{preset.config.dimensions.areaSqm} sqm</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{preset.config.dimensions.seatingCapacity} seats</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{calc.xiaoNodeCount} XIAO C6 nodes</span>
-                    </div>
+      {/* Autonomous shop concepts */}
+      <section className="space-y-6">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-slate-200 pb-4">
+          <div className="space-y-1">
+            <h2 className="font-display text-2xl font-semibold text-slate-900 tracking-tight">
+              02. Autonomous Shop Concepts
+            </h2>
+            <p className="text-sm text-slate-600 max-w-2xl">
+              Shops that run without staff on site. The planner already sizes their cameras, Jetson nodes,
+              door access and DGX Spark hub; the on-site vision software is still being built.
+            </p>
+          </div>
+          <StatusBadge status="planner" />
+        </div>
 
-                    <h3 className="font-display text-xl font-semibold text-slate-900">
-                      {preset.title}
-                    </h3>
-
-                    <p className="text-sm text-slate-600 leading-relaxed">
-                      {preset.subtitle}
-                    </p>
-                  </div>
-
-                  <div className="pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-4">
-                    <div className="text-xs text-slate-600 space-y-0.5 tabular-nums">
-                      <div className="font-medium text-slate-900">
-                        {calc.macMini.model}
-                      </div>
-                      <div className="font-mono text-slate-500">
-                        Est. Hardware ${calc.roi.hardwareSubtotalUsd.toLocaleString()} · Payback{' '}
-                        {calc.roi.paybackMonths} mo
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => onLoadPreset(preset, 'wizard')}
-                        className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
-                      >
-                        Customize
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onLoadPreset(preset, 'studio')}
-                        className="px-3.5 py-2 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
-                      >
-                        Open in Studio
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </article>
-            );
-          })}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+          {AUTONOMOUS_PRESETS.map((preset) => (
+            <PresetCard key={preset.id} preset={preset} onLoadPreset={onLoadPreset} />
+          ))}
         </div>
       </section>
     </div>
@@ -416,3 +360,97 @@ const BitsToAtoms: React.FC<{ onStartWizard: () => void }> = ({ onStartWizard })
     </div>
   </section>
 );
+
+// ---------------------------------------------------------------------------
+// One reference blueprint card, shared by the 01 and 02 sections.
+// ---------------------------------------------------------------------------
+
+const PresetCard: React.FC<{
+  preset: SpacePreset;
+  onLoadPreset: (preset: SpacePreset, targetView: 'studio' | 'wizard') => void;
+}> = ({ preset, onLoadPreset }) => {
+  const [imgError, setImgError] = useState(false);
+  const calc = buildCalculationResult(preset.config);
+  const { cameraCount } = calc;
+  const staffless = !!preset.config.intents.staffless;
+
+  return (
+    <article className="bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col">
+      <div className="aspect-video bg-slate-100 border-b border-slate-200 overflow-hidden">
+        {!imgError ? (
+          <img
+            src={preset.thumbnailUrl}
+            alt={`${preset.title} interior reference`}
+            referrerPolicy="no-referrer"
+            onError={() => setImgError(true)}
+            className="w-full h-full object-cover"
+          />
+        ) : (
+          <div className="w-full h-full flex flex-col items-center justify-center p-6 text-slate-500 bg-slate-100">
+            <Layers className="w-8 h-8 mb-2" aria-hidden="true" />
+            <span className="text-xs font-medium">{preset.title}</span>
+          </div>
+        )}
+      </div>
+
+      <div className="p-6 flex-1 flex flex-col justify-between space-y-6">
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 tabular-nums">
+            <span>{preset.config.spaceType}</span>
+            <span aria-hidden="true">·</span>
+            <span>{preset.config.dimensions.areaSqm} sqm</span>
+            {staffless ? (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>No staff on site</span>
+              </>
+            ) : (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>{preset.config.dimensions.seatingCapacity} seats</span>
+              </>
+            )}
+            <span aria-hidden="true">·</span>
+            <span>{calc.xiaoNodeCount} XIAO C6 nodes</span>
+            {cameraCount > 0 && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>{cameraCount} AI cameras</span>
+              </>
+            )}
+          </div>
+
+          <h3 className="font-display text-xl font-semibold text-slate-900">{preset.title}</h3>
+
+          <p className="text-sm text-slate-600 leading-relaxed">{preset.subtitle}</p>
+        </div>
+
+        <div className="pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-4">
+          <div className="text-xs text-slate-600 space-y-0.5 tabular-nums">
+            <div className="font-medium text-slate-900">{calc.macMini.model}</div>
+            <div className="font-mono text-slate-500">
+              Est. Hardware ${calc.roi.hardwareSubtotalUsd.toLocaleString()} · Payback {calc.roi.paybackMonths} mo
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => onLoadPreset(preset, 'wizard')}
+              className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            >
+              Customize
+            </button>
+            <button
+              type="button"
+              onClick={() => onLoadPreset(preset, 'studio')}
+              className="px-3.5 py-2 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            >
+              Open in Studio
+            </button>
+          </div>
+        </div>
+      </div>
+    </article>
+  );
+};
