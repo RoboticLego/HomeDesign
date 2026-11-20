@@ -144,6 +144,8 @@ Accepted designs are installed in the shop and keep running there. Data from the
 
 ## Phase 5: Intelligence and results (ongoing)
 
+> **See [plan_02.md](plan_02.md) (2026-11-20).** Plan 02 expands this phase: NVIDIA Jetson camera nodes and a DGX Spark hub tier, staffless shops (with hotels as the first market), and a new Phase 6 adding Clawix as the agent orchestration layer. Plan 02 is now the working plan.
+
 - **Gemini:** turn a retailer's free-text goals into a structured brief, summarise voice and text notes, suggest layouts, and match designers to briefs.
 - **Local AI on the hub:** Ollama forecasts rush hours, suggests staff cues and gives restock alerts.
 - **Results dashboard:** footfall, dwell time, conversion and actual ROI against the design's estimate. Designers use it to show their value and improve the design, which gives them a reason to keep subscribing.
