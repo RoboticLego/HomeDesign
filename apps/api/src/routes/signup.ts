@@ -35,7 +35,7 @@ const Account = z.object({
   password: Password,
   displayName: Text(80),
   phone: z.string().trim().regex(/^\+?[0-9 ()-]{7,20}$/, 'Enter a valid phone number').optional().or(z.literal('').transform(() => undefined)),
-  acceptTerms: z.literal(true, { errorMap: () => ({ message: 'You must accept the terms' }) }),
+  acceptTerms: z.literal(true, { error: 'You must accept the terms' }),
 });
 
 const RetailerProfile = z.object({
@@ -146,7 +146,7 @@ async function insertDesignerProfile(c: Client, id: string, b: z.infer<typeof De
 }
 
 // Accounts created with Google have no profile yet; this completes it.
-const ProfileTerms = z.object({ acceptTerms: z.literal(true, { errorMap: () => ({ message: 'You must accept the terms' }) }) });
+const ProfileTerms = z.object({ acceptTerms: z.literal(true, { error: 'You must accept the terms' }) });
 
 signup.post('/retailer/profile', async (req, res) => {
   const user = requireVerifiedUser(req);

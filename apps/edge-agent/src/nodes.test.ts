@@ -5,12 +5,10 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import * as aedesModule from 'aedes';
+import { Aedes } from 'aedes';
 import mqtt from 'mqtt';
 import { expectedNodes, NodeWatcher, SUBSCRIPTIONS, watchBroker } from './nodes';
 
-// aedes is CommonJS: under Node's ESM loader its exports sit on `default`.
-const { createBroker } = (aedesModule as unknown as { default?: typeof aedesModule }).default ?? aedesModule;
 
 const EXPECTED = [
   { id: 'xiao-zone-1', esphomeName: 'xiao_zone_1' },
@@ -64,7 +62,7 @@ describe('NodeWatcher', () => {
 
 describe('watching a real MQTT broker', () => {
   it('subscribes only to status and firmware topics and picks up retained state', async () => {
-    const broker = createBroker();
+    const broker = await Aedes.createBroker();
     const subscribed: string[] = [];
     broker.on('subscribe', (subs, client) => client?.id.startsWith('shopdesign-edge-agent') && subscribed.push(...subs.map((s) => s.topic)));
     const server = net.createServer(broker.handle as any);
