@@ -14,7 +14,8 @@
     "db:up": "docker compose up -d db storage",
     "test": "npm test -w @shopdesign/engine && npm test -w @shopdesign/api && npm test -w @shopdesign/edge-agent",
     "test:e2e": "playwright test",
-    "edge:compose": "tsx packages/engine/scripts/write-edge-compose.ts"
+    "edge:compose": "tsx packages/engine/scripts/write-edge-compose.ts",
+    "update:shopdesign": "bash scripts/update-shopdesign.sh"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",

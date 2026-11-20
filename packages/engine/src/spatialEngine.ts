@@ -40,6 +40,114 @@ export function determineRfProtocol(config: SpaceConfigInput): {
   };
 }
 
+// ---------------------------------------------------------------- camera AI & staffless (Phase 5)
+
+/** Cameras one Jetson Orin Nano analyses at 5–15 fps with a small YOLO model (a Jetson Nano 4 GB: 2). */
+export const CAMERAS_PER_JETSON = 4;
+/** More cameras than this need the DGX Spark to track shoppers across streams. */
+export const SPARK_CAMERA_THRESHOLD = 8;
+
+/** Roles that are not XIAO boards: no ESPHome, no XIAO enclosure. */
+const NON_XIAO_ROLES: ReadonlySet<SensorNode['role']> = new Set(['mac-mini-hub', 'ip-camera', 'vision-jetson']);
+
+export function isXiaoNode(node: Pick<SensorNode, 'role'>): boolean {
+  return !NON_XIAO_ROLES.has(node.role);
+}
+
+/** Staffless and loss prevention both run on cameras. */
+export function wantsCameraVision(config: SpaceConfigInput): boolean {
+  const i = config.intents;
+  return !!(i.cameraVision || i.staffless || i.lossPrevention);
+}
+
+/**
+ * Cameras, the Jetsons that analyse them, and (staffless) the door controller.
+ * Placed on the generic floor; designers move them in the Studio.
+ */
+export function generateVisionNodes(config: SpaceConfigInput, rf: RadioProtocol): SensorNode[] {
+  if (!wantsCameraVision(config)) return [];
+  const area = Math.max(20, config.dimensions.areaSqm);
+  const cameras: SensorNode[] = [];
+  const camera = (id: string, label: string, x: number, y: number, coverageRadiusM: number, enclosure: string) =>
+    cameras.push({
+      id, label, role: 'ip-camera', xPercent: x, yPercent: y, coverageRadiusM,
+      protocol: 'Gigabit Ethernet', enclosure,
+      hardwareStack: 'RTSP/ONVIF 4MP IP camera (PoE, or mains-powered Wi-Fi)', powerDrawW: 6,
+    });
+
+  camera('cam-entrance', 'Entrance camera', 16, 76, 4, 'Ceiling, facing the door');
+
+  // Floor coverage: one ceiling camera per ~30 m², or ~15 m² when every pick is checked.
+  const sqmPerCamera = config.intents.lossPrevention ? 15 : 30;
+  const floorCount = Math.min(16, Math.max(1, Math.ceil(area / sqmPerCamera)));
+  const cols = Math.ceil(Math.sqrt(floorCount));
+  const rows = Math.ceil(floorCount / cols);
+  for (let i = 0; i < floorCount; i++) {
+    const x = Math.round(20 + (((i % cols) + 0.5) / cols) * 60);
+    const y = Math.round(18 + ((Math.floor(i / cols) + 0.5) / rows) * 50);
+    camera(`cam-floor-${i + 1}`, `Aisle camera ${i + 1}`, x, y, config.intents.lossPrevention ? 3.5 : 5, 'Ceiling, angled at the shelves');
+  }
+
+  if (config.intents.staffless) camera('cam-kiosk', 'Self-checkout camera', 70, 86, 1.5, 'Kiosk mast, looking down at the scan area');
+
+  const jetsonCount = Math.ceil(cameras.length / CAMERAS_PER_JETSON);
+  const jetsons: SensorNode[] = Array.from({ length: jetsonCount }, (_, i) => ({
+    id: `jetson-${i + 1}`,
+    label: `Vision node ${i + 1}`,
+    role: 'vision-jetson' as const,
+    xPercent: 92,
+    yPercent: Math.max(10, 62 - i * 12),
+    coverageRadiusM: 0,
+    protocol: 'Gigabit Ethernet' as const,
+    enclosure: 'Comms cabinet or ventilated ceiling void',
+    hardwareStack: 'NVIDIA Jetson Orin Nano Super 8GB · DeepStream + TensorRT YOLO · MQTT/TLS to the hub',
+    powerDrawW: 15,
+  }));
+
+  const door: SensorNode[] = config.intents.staffless
+    ? [{
+        id: 'xiao-door-1', label: 'Door access', role: 'door-access', xPercent: 8, yPercent: 90,
+        coverageRadiusM: 1, protocol: rf, enclosure: 'Door frame, inside',
+        hardwareStack: 'XIAO ESP32C6 + relay + door contact + exit button (fail-safe maglock)', powerDrawW: 1.5,
+      }]
+    : [];
+
+  return [...cameras, ...jetsons, ...door];
+}
+
+const DGX_SPARK_PRICE_USD = 3999;
+
+/**
+ * The shop's central AI hub: a DGX Spark for staffless shops, loss prevention or
+ * many cameras; otherwise the Mac mini tiers.
+ */
+export function recommendHub(config: SpaceConfigInput, xiaoCount: number, cameraCount = 0): MacMiniSpec {
+  const reasons: string[] = [];
+  if (config.intents.staffless) reasons.push('staffless operation (kiosk assistant, door access, remote help)');
+  if (config.intents.lossPrevention) reasons.push('loss prevention (tracking shoppers across cameras, clip review)');
+  if (cameraCount > SPARK_CAMERA_THRESHOLD) reasons.push(`${cameraCount} cameras to combine`);
+  if (reasons.length === 0) return recommendMacMini(config, xiaoCount);
+
+  return {
+    platform: 'dgx-spark',
+    model: 'NVIDIA DGX Spark (128GB Unified Memory)',
+    chip: 'NVIDIA GB10 Grace Blackwell (20-core Arm CPU / Blackwell GPU, ~1 PFLOP FP4)',
+    ramGb: 128,
+    storageGb: 4000,
+    unitPriceUsd: DGX_SPARK_PRICE_USD,
+    workloads: [
+      'Home Assistant Core + Mosquitto MQTT',
+      'Multi-camera shopper tracking (DeepStream) on events from the Jetson nodes',
+      'Vision-language model checking flagged clips before anyone is alerted',
+      'Local 70B-class LLM (vLLM / Ollama) for the operations agent and kiosk assistant',
+      'Whisper speech-to-text + text-to-speech for the help desk',
+      'Nightly retraining of the product recogniser, pushed to the Jetsons as TensorRT engines',
+      'InfluxDB + Grafana telemetry',
+    ],
+    rationale: `Chosen for ${reasons.join('; ')}. These need large vision and language models running together, which go beyond a Mac mini's memory and GPU. Video stays in the shop: Jetsons send events, and the Spark pulls short clips only to check them.`,
+  };
+}
+
 export function recommendMacMini(config: SpaceConfigInput, xiaoCount: number): MacMiniSpec {
   const activeCount = [
     config.intents.tableOccupancy,
@@ -57,6 +165,7 @@ export function recommendMacMini(config: SpaceConfigInput, xiaoCount: number): M
 
   if (needsHeavyAi) {
     return {
+      platform: 'mac-mini',
       model: 'Apple Mac mini M4 Pro (24GB Unified Memory)',
       chip: 'Apple M4 Pro (12-core CPU / 16-core GPU)',
       ramGb: 24,
@@ -75,6 +184,7 @@ export function recommendMacMini(config: SpaceConfigInput, xiaoCount: number): M
 
   if (needsMidAi) {
     return {
+      platform: 'mac-mini',
       model: 'Apple Mac mini M4 (24GB Unified Memory)',
       chip: 'Apple M4 (10-core CPU / 10-core GPU)',
       ramGb: 24,
@@ -91,6 +201,7 @@ export function recommendMacMini(config: SpaceConfigInput, xiaoCount: number): M
   }
 
   return {
+    platform: 'mac-mini',
     model: 'Apple Mac mini M4 (16GB Unified Memory)',
     chip: 'Apple M4 (10-core CPU / 10-core GPU)',
     ramGb: 16,
@@ -192,21 +303,70 @@ export function generateInitialNodes(config: SpaceConfigInput): SensorNode[] {
     });
   }
 
-  // Central Mac mini Hub
+  nodes.push(...generateVisionNodes(config, rf.primaryProtocol));
+
+  // Central AI hub (Mac mini or DGX Spark)
+  const hub = recommendHub(
+    config,
+    nodes.filter(isXiaoNode).length,
+    nodes.filter((n) => n.role === 'ip-camera').length
+  );
   nodes.push({
     id: 'mac-mini-hub',
-    label: 'Mac mini Local AI Hub',
     role: 'mac-mini-hub',
     xPercent: 86,
     yPercent: 78,
     coverageRadiusM: 0,
     protocol: 'Gigabit Ethernet',
     enclosure: 'Under-counter ventilated shelf',
-    hardwareStack: 'Apple Mac mini M4 + Sonoff ZBDongle-E (Thread OTBR)',
-    powerDrawW: 18.0,
+    ...hubNodeDetails(hub),
   });
 
   return nodes;
+}
+
+/** Label, hardware and power of the hub node for a hub spec. */
+export function hubNodeDetails(hub: MacMiniSpec): Pick<SensorNode, 'label' | 'hardwareStack' | 'powerDrawW'> {
+  return hub.platform === 'dgx-spark'
+    ? { label: 'DGX Spark Local AI Hub', hardwareStack: 'NVIDIA DGX Spark (GB10) + Sonoff ZBDongle-E (Thread OTBR)', powerDrawW: 140 }
+    : { label: 'Mac mini Local AI Hub', hardwareStack: 'Apple Mac mini M4 + Sonoff ZBDongle-E (Thread OTBR)', powerDrawW: 18.0 };
+}
+
+/** "DGX Spark" or "Mac mini", for prose. */
+export function hubShortName(hub: Pick<MacMiniSpec, 'platform'>): string {
+  return hub.platform === 'dgx-spark' ? 'DGX Spark' : 'Mac mini';
+}
+
+/**
+ * Monthly camera-AI and staffless gains. Planning heuristics, not promises:
+ * revenue is approximated from footfall when no catalog is attached.
+ */
+export const VISION_ROI = {
+  /** Share of visitors who buy, and their average basket. */
+  conversion: 0.5,
+  avgBasketUsd: 12,
+  tradingDaysPerMonth: 26,
+  /** Sales recovered by spotting empty shelves and queues from cameras. */
+  shelfAndQueueGain: 0.005,
+  /** Typical small-shop shrink, and the share camera checks recover. */
+  shrinkRate: 0.015,
+  shrinkRecovered: 0.3,
+  /** Staffed hours per person per month, the share that can go unstaffed, and the hourly cost. */
+  staffHoursPerMonth: 160,
+  unstaffedShare: 0.25,
+  hourlyStaffCostUsd: 15,
+} as const;
+
+export function estimateVisionGainUsd(config: SpaceConfigInput, cameraCount: number, hasDoorAccess: boolean): number {
+  const r = VISION_ROI;
+  const monthlyRevenue = config.targets.dailyFootfall * r.conversion * r.avgBasketUsd * r.tradingDaysPerMonth;
+  let gain = 0;
+  if (cameraCount > 0) gain += monthlyRevenue * r.shelfAndQueueGain;
+  if (cameraCount > 0 && config.intents.lossPrevention) gain += monthlyRevenue * r.shrinkRate * r.shrinkRecovered;
+  if (hasDoorAccess && config.intents.staffless) {
+    gain += config.targets.staffCount * r.staffHoursPerMonth * r.unstaffedShare * r.hourlyStaffCostUsd;
+  }
+  return Math.round(gain);
 }
 
 export interface CalculationExtras {
@@ -221,17 +381,23 @@ export function buildCalculationResult(
   customNodes?: SensorNode[],
   extras: CalculationExtras = {}
 ): CalculationResult {
-  const nodes = customNodes ?? generateInitialNodes(config);
   const rfProtocolRule = determineRfProtocol(config);
 
-  const edgeNodes = nodes.filter((n) => n.role !== 'mac-mini-hub');
-  const zoneNodes = nodes.filter((n) => n.role === 'zone-mmwave');
-  const entranceNodes = nodes.filter((n) => n.role === 'entrance-counter');
-  const envNodes = nodes.filter((n) => n.role === 'atmosphere-env');
-  const equipNodes = nodes.filter((n) => n.role === 'equipment-ct');
+  const placed = customNodes ?? generateInitialNodes(config);
+  const zoneNodes = placed.filter((n) => n.role === 'zone-mmwave');
+  const entranceNodes = placed.filter((n) => n.role === 'entrance-counter');
+  const envNodes = placed.filter((n) => n.role === 'atmosphere-env');
+  const equipNodes = placed.filter((n) => n.role === 'equipment-ct');
+  const cameraCount = placed.filter((n) => n.role === 'ip-camera').length;
+  const jetsonCount = placed.filter((n) => n.role === 'vision-jetson').length;
+  const doorNodes = placed.filter((n) => n.role === 'door-access');
 
-  const xiaoNodeCount = edgeNodes.length;
-  const macMini = recommendMacMini(config, xiaoNodeCount);
+  const xiaoNodeCount = placed.filter(isXiaoNode).length;
+  const macMini = recommendHub(config, xiaoNodeCount, cameraCount);
+  const isSpark = macMini.platform === 'dgx-spark';
+  const hubName = hubShortName(macMini);
+  // A designer's saved hub node keeps its position but follows the hub tier.
+  const nodes = placed.map((n) => (n.role === 'mac-mini-hub' ? { ...n, ...hubNodeDetails(macMini) } : n));
 
   const bomItems: BomLineItem[] = [
     {
@@ -244,15 +410,86 @@ export function buildCalculationResult(
       notes: '1 controller per active spatial/equipment node',
     },
     {
-      sku: 'APPLE-MACMINI-M4',
+      sku: isSpark ? 'NVIDIA-DGX-SPARK' : 'APPLE-MACMINI-M4',
       name: macMini.model,
       category: 'Central Hub',
       quantity: 1,
       unitPriceUsd: macMini.unitPriceUsd,
       totalUsd: macMini.unitPriceUsd,
-      notes: `${macMini.ramGb}GB unified memory · ${macMini.storageGb}GB SSD`,
+      notes: `${macMini.ramGb}GB unified memory · ${macMini.storageGb >= 1000 ? `${macMini.storageGb / 1000}TB` : `${macMini.storageGb}GB`} SSD`,
     },
   ];
+
+  if (jetsonCount > 0) {
+    bomItems.push(
+      {
+        sku: 'NVIDIA-JETSON-ORIN-NANO-S',
+        name: 'NVIDIA Jetson Orin Nano Super Developer Kit (8GB)',
+        category: 'Edge Compute',
+        quantity: jetsonCount,
+        unitPriceUsd: 249,
+        totalUsd: jetsonCount * 249,
+        notes: `Up to ${CAMERAS_PER_JETSON} cameras each; an existing Jetson Nano 4GB can take 2`,
+      },
+      {
+        sku: 'NVME-256-JETSON',
+        name: '256GB M.2 NVMe SSD (Jetson model & clip cache)',
+        category: 'Accessories & Power',
+        quantity: jetsonCount,
+        unitPriceUsd: 35,
+        totalUsd: jetsonCount * 35,
+        notes: 'Holds TensorRT engines and short event clips; clips are deleted after review',
+      }
+    );
+  }
+
+  if (cameraCount > 0) {
+    const switches = Math.ceil((cameraCount + jetsonCount + 1) / 8);
+    bomItems.push(
+      {
+        sku: 'CAM-RTSP-ONVIF-4MP',
+        name: 'RTSP/ONVIF 4MP IP camera (PoE, or mains-powered Wi-Fi)',
+        category: 'Sensors',
+        quantity: cameraCount,
+        unitPriceUsd: 65,
+        totalUsd: cameraCount * 65,
+        notes: 'Must stream locally over RTSP: no cloud-only or battery cameras',
+      },
+      {
+        sku: 'POE-SWITCH-8P',
+        name: '8-port Gigabit PoE+ switch',
+        category: 'Accessories & Power',
+        quantity: switches,
+        unitPriceUsd: 95,
+        totalUsd: switches * 95,
+        notes: 'Cameras, Jetsons and hub on one isolated IoT VLAN with no internet route',
+      }
+    );
+  }
+
+  if (doorNodes.length > 0) {
+    bomItems.push({
+      sku: 'DOOR-ACCESS-KIT',
+      name: 'Fail-safe maglock + exit button + door contact + QR/NFC reader',
+      category: 'Sensors',
+      quantity: doorNodes.length,
+      unitPriceUsd: 180,
+      totalUsd: doorNodes.length * 180,
+      notes: 'Unlocks on power loss; the exit button also cuts lock power directly (fire exit)',
+    });
+  }
+
+  if (config.intents.staffless) {
+    bomItems.push({
+      sku: 'KIOSK-SELF-CHECKOUT',
+      name: 'Self-checkout kiosk: 15" touchscreen, product camera mount, card reader, speaker + mic',
+      category: 'Edge Compute',
+      quantity: 1,
+      unitPriceUsd: 900,
+      totalUsd: 900,
+      notes: `Product recognition and voice help run on the ${hubName}`,
+    });
+  }
 
   if (rfProtocolRule.primaryProtocol === 'Thread (802.15.4)') {
     bomItems.push({
@@ -351,7 +588,14 @@ export function buildCalculationResult(
   const hardwareSubtotalUsd = +bomItems
     .reduce((acc, item) => acc + item.totalUsd, 0)
     .toFixed(2);
-  const installEstimateUsd = Math.round(180 + xiaoNodeCount * 35);
+  const installEstimateUsd = Math.round(
+    180 +
+      xiaoNodeCount * 35 +
+      cameraCount * 45 + // mount, aim, set the RTSP sub-stream
+      jetsonCount * 60 + // flash, enrol, load the TensorRT models
+      (isSpark ? 300 : 0) +
+      (config.intents.staffless ? 250 : 0) // kiosk + door commissioning and fire-exit test
+  );
   const totalCapexUsd = +(hardwareSubtotalUsd + installEstimateUsd).toFixed(2);
 
   // ROI modeling grounded in seating capacity & footfall
@@ -365,8 +609,13 @@ export function buildCalculationResult(
 
   const monthlyEquipmentAvoidanceUsd = config.intents.equipmentHealth ? 85 : 0;
   const monthlyRetailGainUsd = Math.round(extras.monthlyRetailGainUsd ?? 0);
+  const monthlyVisionGainUsd = estimateVisionGainUsd(config, cameraCount, doorNodes.length > 0);
   const monthlyTotalBenefitUsd =
-    monthlyEnergySavingsUsd + monthlyTurnoverGainUsd + monthlyEquipmentAvoidanceUsd + monthlyRetailGainUsd;
+    monthlyEnergySavingsUsd +
+    monthlyTurnoverGainUsd +
+    monthlyEquipmentAvoidanceUsd +
+    monthlyRetailGainUsd +
+    monthlyVisionGainUsd;
 
   const paybackMonths = Math.max(
     1.5,
@@ -380,6 +629,7 @@ export function buildCalculationResult(
     monthlyEnergySavingsUsd,
     monthlyTurnoverGainUsd,
     monthlyRetailGainUsd,
+    monthlyVisionGainUsd,
     monthlyTotalBenefitUsd,
     paybackMonths,
   };
@@ -389,6 +639,9 @@ export function buildCalculationResult(
   if (config.intents.queueForecasting) activeIntentsList.push('rush_hour_alert');
   if (config.intents.adaptiveAtmosphere) activeIntentsList.push('adaptive_lighting_sound');
   if (config.intents.equipmentHealth) activeIntentsList.push('equipment_health');
+  if (cameraCount > 0) activeIntentsList.push('camera_vision');
+  if (config.intents.staffless) activeIntentsList.push('staffless_operation');
+  if (config.intents.lossPrevention) activeIntentsList.push('loss_prevention');
 
   const surroundingsText = buildSurroundingSummary(config);
   const styleSummary = `${config.design.interiorStyle} (${config.design.materialNotes})`;
@@ -399,7 +652,7 @@ export function buildCalculationResult(
       title: 'Morning Commuter Flow',
       timeOfDay: '07:45 AM · Peak Arrival',
       visual_prompt: `Wide architectural interior photograph of ${config.projectName}, a ${config.dimensions.areaSqm} sqm ${config.design.interiorStyle} space with ${config.design.materialNotes}, ${surroundingsText}, ${config.design.lightingFixture}, subtle e-ink seat availability screen by the entrance, ${config.targets.staffCount} staff moving smoothly behind the counter during morning rush, warm editorial photography, 35mm lens`,
-      narration: `During the ${config.targets.peakWindow.toLowerCase()} window (~${config.targets.dailyFootfall} daily guests), ${xiaoNodeCount} concealed XIAO ESP32C6 nodes feed ${rfProtocolRule.primaryProtocol} occupancy telemetry to the Mac mini to cue staff before queues build.`,
+      narration: `During the ${config.targets.peakWindow.toLowerCase()} window (~${config.targets.dailyFootfall} daily guests), ${xiaoNodeCount} concealed XIAO ESP32C6 nodes feed ${rfProtocolRule.primaryProtocol} occupancy telemetry to the ${hubName} to cue staff before queues build.`,
       hardware_callout: `${entranceNodes.length > 0 ? 'Entrance ToF + E-Ink Display' : 'Zone mmWave Nodes'} · ${config.design.concealmentPreference}`,
     },
     {
@@ -407,15 +660,15 @@ export function buildCalculationResult(
       title: 'Afternoon Focus Atmosphere',
       timeOfDay: '02:30 PM · Adaptive Comfort',
       visual_prompt: `Cozy afternoon architectural view inside ${config.projectName}, ${config.design.interiorStyle} interior with ${config.dimensions.seatingCapacity} seats comfortably spaced, ${config.design.lightingFixture} automatically dimmed to warm 2700K amber balancing ${config.surroundings.streetGlassGlare ? 'afternoon window glare' : 'indoor daylight'}, calm acoustic atmosphere, natural documentary photography`,
-      narration: `As outdoor light and indoor CO2 shift, ambient sensors on the XIAO ESP32C6 nodes prompt the Mac mini to balance lighting warmth, background audio gain, and ventilation automatically.`,
-      hardware_callout: `${envNodes.length > 0 ? 'SCD41 CO2 + VEML7700 Lux' : 'Mac mini Automation Rules'} · Local Privacy`,
+      narration: `As outdoor light and indoor CO2 shift, ambient sensors on the XIAO ESP32C6 nodes prompt the ${hubName} to balance lighting warmth, background audio gain, and ventilation automatically.`,
+      hardware_callout: `${envNodes.length > 0 ? 'SCD41 CO2 + VEML7700 Lux' : `${hubName} Automation Rules`} · Local Privacy`,
     },
     {
       scene: 3,
       title: 'Behind-the-Scenes Spatial Radar & Hub',
       timeOfDay: 'Continuous · Invisible Infrastructure',
-      visual_prompt: `Clean architectural cutaway diagram overlay on the ${config.design.interiorStyle} floorplan of ${config.projectName}, subtle translucent cobalt radar coverage arcs emanating from ${config.design.concealmentPreference.toLowerCase()} XIAO ESP32C6 micro-nodes linking wirelessly to a brushed aluminum Mac mini tucked cleanly beneath the counter, crisp technical visualization`,
-      narration: `Every sensor stream stays 100% on-premise inside the ${macMini.model}, running Home Assistant, Mosquitto MQTT, and local inference with zero cloud camera feeds.`,
+      visual_prompt: `Clean architectural cutaway diagram overlay on the ${config.design.interiorStyle} floorplan of ${config.projectName}, subtle translucent cobalt radar coverage arcs emanating from ${config.design.concealmentPreference.toLowerCase()} XIAO ESP32C6 micro-nodes linking wirelessly to ${isSpark ? 'a compact gold-mesh NVIDIA DGX Spark' : 'a brushed aluminum Mac mini'} tucked cleanly beneath the counter${cameraCount > 0 ? `, ${cameraCount} discreet ceiling cameras with soft field-of-view cones` : ''}, crisp technical visualization`,
+      narration: `Every sensor stream stays 100% on-premise inside the ${macMini.model}, running Home Assistant, Mosquitto MQTT, and local inference${cameraCount > 0 ? `. ${cameraCount} cameras are analysed on ${jetsonCount} Jetson node${jetsonCount === 1 ? '' : 's'}, and no video leaves the shop.` : ' with zero cloud camera feeds.'}`,
       hardware_callout: `${macMini.model} · ${xiaoNodeCount} Edge Nodes`,
     },
   ];
@@ -443,6 +696,8 @@ export function buildCalculationResult(
   return {
     nodes,
     xiaoNodeCount,
+    cameraCount,
+    jetsonCount,
     bomItems,
     macMini,
     rfProtocolRule,
@@ -456,9 +711,9 @@ export function esphomeNodeName(node: Pick<SensorNode, 'id'>): string {
   return node.id.replace(/[^a-z0-9_]/gi, '_').toLowerCase();
 }
 
-/** Nodes that run ESPHome (the hub itself and the ESL access point don't). */
+/** Nodes that run ESPHome (the hub, cameras, Jetsons and the ESL access point don't). */
 export function esphomeNodes<T extends Pick<SensorNode, 'role'>>(nodes: T[]): T[] {
-  return nodes.filter((n) => n.role !== 'mac-mini-hub' && n.role !== 'esl-gateway');
+  return nodes.filter((n) => isXiaoNode(n) && n.role !== 'esl-gateway');
 }
 
 export function generateEsphomeYaml(node: SensorNode, protocol: RadioProtocol): string {
@@ -582,6 +837,35 @@ light:
     output: dim_ch1
     name: "${node.label}"
     default_transition_length: 2s`
+      : node.role === 'door-access'
+      ? `# Fail-safe maglock: relay off = lock powered = locked. Power loss unlocks.
+# Wire the exit button to cut lock power directly as well (fire exit); this
+# input only tells the hub the door was released from inside.
+switch:
+  - platform: gpio
+    pin: GPIO2
+    id: door_release
+    name: "\${node.label} Release"
+    restore_mode: ALWAYS_OFF
+    on_turn_on:
+      - delay: 5s
+      - switch.turn_off: door_release
+
+binary_sensor:
+  - platform: gpio
+    pin:
+      number: GPIO19
+      mode: INPUT_PULLUP
+    name: "\${node.label} Door Open"
+    device_class: door
+  - platform: gpio
+    pin:
+      number: GPIO20
+      mode: INPUT_PULLUP
+      inverted: true
+    name: "\${node.label} Exit Button"
+    on_press:
+      - switch.turn_on: door_release`
       : node.role === 'esl-gateway'
       ? `# This node runs OpenEPaperLink access-point firmware, not ESPHome.
 # Flash it from https://github.com/OpenEPaperLink/OpenEPaperLink and point
@@ -660,6 +944,8 @@ export interface HubComposeOptions {
  */
 export function generateDockerComposeYaml(config: SpaceConfigInput, macMini: MacMiniSpec, opts: HubComposeOptions = {}): string {
   const includeOllama = opts.starter || macMini.ramGb >= 24 || config.intents.queueForecasting;
+  // A DGX Spark runs its models in Docker on its own GPU, so Ollama is always on there.
+  const sparkOllama = !opts.starter && macMini.platform === 'dgx-spark';
   const thread = opts.starter || opts.protocol === 'Thread (802.15.4)';
   const title = config.projectName.replace(/[\r\n]+/g, ' ');
   const agentImage = opts.starter
@@ -685,7 +971,7 @@ export function generateDockerComposeYaml(config: SpaceConfigInput, macMini: Mac
 # is accepted. Put local settings in .env, not here. Apply with:
 #   docker compose up -d`;
 
-  return `${header}${thread ? '\n#   docker compose --profile thread up -d   # + Thread border router (Linux host only)' : ''}${includeOllama ? '\n#   docker compose --profile ollama up -d   # + containerised Ollama (Linux/NVIDIA hosts)' : ''}
+  return `${header}${thread ? '\n#   docker compose --profile thread up -d   # + Thread border router (Linux host only)' : ''}${includeOllama && !sparkOllama ? '\n#   docker compose --profile ollama up -d   # + containerised Ollama (Linux/NVIDIA hosts)' : ''}
 
 name: shopdesign-edge
 
@@ -828,7 +1114,28 @@ ${
 `
     : ''
 }${
-  includeOllama
+  sparkOllama
+    ? `
+  # Local language models on the DGX Spark's GPU (DGX OS ships the NVIDIA
+  # container toolkit): operations agent, kiosk assistant, clip summaries.
+  ollama:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:11434:11434"   # no login of its own: this computer only
+    environment:
+      OLLAMA_KEEP_ALIVE: 24h
+    volumes:
+      - ollama-models:/root/.ollama
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+`
+    : includeOllama
     ? `
   # This design uses local forecasting. On a Mac mini run Ollama natively
   # (Docker on macOS has no Metal GPU) and set OLLAMA_URL in .env instead.

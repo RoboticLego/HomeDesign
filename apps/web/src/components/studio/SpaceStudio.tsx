@@ -129,9 +129,9 @@ export const SpaceStudio: React.FC<SpaceStudioProps> = ({
           </div>
         </div>
         <div className="p-4 lg:p-5 space-y-1">
-          <div className="text-xs text-slate-500">Mac mini Tier</div>
+          <div className="text-xs text-slate-500">AI Hub Tier</div>
           <div className="font-display text-base lg:text-lg font-semibold text-slate-900 truncate">
-            M4 · {result.macMini.ramGb}GB RAM
+            {result.macMini.platform === 'dgx-spark' ? 'DGX Spark' : 'M4'} · {result.macMini.ramGb}GB RAM
           </div>
         </div>
         <div className="p-4 lg:p-5 space-y-1">

@@ -22,6 +22,7 @@ import {
   buildShopDesign,
   generateDockerComposeYaml,
   generateEsphomeYaml,
+  esphomeNodes,
 } from '@shopdesign/engine';
 import type {
   MerchandisingPlan,
@@ -187,9 +188,7 @@ export default function App() {
   };
 
   const handleExportBundle = () => {
-    const edgeNodes = calculationResult.nodes.filter(
-      (n) => n.role !== 'mac-mini-hub' && n.role !== 'esl-gateway'
-    );
+    const edgeNodes = esphomeNodes(calculationResult.nodes);
     const bundle = {
       exported_at: new Date().toISOString(),
       config,

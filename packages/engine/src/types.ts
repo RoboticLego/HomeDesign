@@ -37,6 +37,18 @@ export interface ConfigurationIntents {
   queueForecasting: boolean;
   adaptiveAtmosphere: boolean;
   equipmentHealth: boolean;
+  /**
+   * Camera AI (Phase 5): RTSP cameras analysed on Jetson nodes — footfall,
+   * queues and empty-shelf detection. Optional so older saved configs still load.
+   */
+  cameraVision?: boolean;
+  /**
+   * Staffless hours: app/QR door access, self-checkout kiosk and remote help.
+   * Implies camera vision and a DGX Spark hub.
+   */
+  staffless?: boolean;
+  /** Pick-vs-paid checks across cameras, queued for a human to review. Implies camera vision. */
+  lossPrevention?: boolean;
 }
 
 export interface ServingTargets {
@@ -75,13 +87,18 @@ export type NodeRole =
   | 'entrance-counter'
   | 'atmosphere-env'
   | 'equipment-ct'
+  /** The shop's central AI hub — a Mac mini or a DGX Spark (the id predates the Spark tier). */
   | 'mac-mini-hub'
   // Product-driven devices (Phase 2)
   | 'shelf-weight'
   | 'chiller-temp'
   | 'people-counter'
   | 'lighting-control'
-  | 'esl-gateway';
+  | 'esl-gateway'
+  // Camera AI & staffless operation (Phase 5)
+  | 'ip-camera'
+  | 'vision-jetson'
+  | 'door-access';
 
 export type RadioProtocol = 'Thread (802.15.4)' | 'Wi-Fi 6 (802.11ax)' | 'Gigabit Ethernet';
 
@@ -108,7 +125,12 @@ export interface BomLineItem {
   notes: string;
 }
 
+export type HubPlatform = 'mac-mini' | 'dgx-spark';
+
+/** The shop's central AI hub. Named MacMiniSpec before the DGX Spark tier existed. */
 export interface MacMiniSpec {
+  /** Omitted in plans saved before the DGX Spark tier: treat as 'mac-mini'. */
+  platform?: HubPlatform;
   model: string;
   chip: string;
   ramGb: number;
@@ -118,6 +140,8 @@ export interface MacMiniSpec {
   rationale: string;
 }
 
+export type HubSpec = MacMiniSpec;
+
 export interface RoiEstimate {
   hardwareSubtotalUsd: number;
   installEstimateUsd: number;
@@ -126,6 +150,8 @@ export interface RoiEstimate {
   monthlyTurnoverGainUsd: number;
   /** Spoilage, stock-out, conversion and repricing gains from product-driven devices. */
   monthlyRetailGainUsd: number;
+  /** Camera AI and staffless gains: staffed hours saved, shrink and empty shelves avoided. */
+  monthlyVisionGainUsd: number;
   monthlyTotalBenefitUsd: number;
   paybackMonths: number;
 }
@@ -162,6 +188,9 @@ export interface Visual4StoryPayload {
 export interface CalculationResult {
   nodes: SensorNode[];
   xiaoNodeCount: number;
+  /** RTSP cameras and the Jetson nodes that analyse them. */
+  cameraCount: number;
+  jetsonCount: number;
   bomItems: BomLineItem[];
   macMini: MacMiniSpec;
   rfProtocolRule: {

@@ -13,7 +13,10 @@ const ROLE_INFO: Record<NodeRole, { label: string; color: string; layer: string 
   'people-counter': { label: 'Footfall heatmap radar', color: '#e11d48', layer: 'Layout' },
   'lighting-control': { label: 'Zone lighting control', color: '#ca8a04', layer: 'Layout' },
   'esl-gateway': { label: 'E-ink label access point', color: '#0f766e', layer: 'Products' },
-  'mac-mini-hub': { label: 'Mac mini AI hub', color: '#0f172a', layer: 'Hub' },
+  'ip-camera': { label: 'AI camera (analysed on a Jetson)', color: '#9333ea', layer: 'Vision' },
+  'vision-jetson': { label: 'Jetson vision node', color: '#65a30d', layer: 'Vision' },
+  'door-access': { label: 'Door access controller', color: '#b45309', layer: 'Staffless' },
+  'mac-mini-hub': { label: 'Local AI hub', color: '#0f172a', layer: 'Hub' },
 };
 
 export const ProposalSummary: React.FC<{ config: SpaceConfigInput; design: ShopDesign }> = ({ config, design }) => {

@@ -751,7 +751,7 @@ export const SpaceWizard: React.FC<SpaceWizardProps> = ({
             <div className="flex items-center justify-between gap-4">
               <dt className="text-slate-600">Central Compute</dt>
               <dd className="font-medium text-slate-900 text-right">
-                Mac mini M4 ({previewCalc.macMini.ramGb}GB)
+                {previewCalc.macMini.platform === 'dgx-spark' ? 'NVIDIA DGX Spark' : 'Mac mini M4'} ({previewCalc.macMini.ramGb}GB)
               </dd>
             </div>
             <div className="flex items-center justify-between gap-4 pt-3 border-t border-slate-100">

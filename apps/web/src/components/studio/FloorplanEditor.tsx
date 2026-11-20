@@ -75,8 +75,26 @@ const ROLE_STYLES: Record<
     stroke: '#0f766e',
     fill: 'rgba(15, 118, 110, 0.05)',
   },
+  'ip-camera': {
+    label: 'AI camera',
+    colorClass: 'bg-purple-600 text-white border-purple-700',
+    stroke: '#9333ea',
+    fill: 'rgba(147, 51, 234, 0.06)',
+  },
+  'vision-jetson': {
+    label: 'Jetson vision node',
+    colorClass: 'bg-lime-600 text-white border-lime-700',
+    stroke: '#65a30d',
+    fill: 'rgba(101, 163, 13, 0.06)',
+  },
+  'door-access': {
+    label: 'Door access',
+    colorClass: 'bg-amber-700 text-white border-amber-800',
+    stroke: '#b45309',
+    fill: 'rgba(180, 83, 9, 0.06)',
+  },
   'mac-mini-hub': {
-    label: 'Mac mini Hub',
+    label: 'AI Hub',
     colorClass: 'bg-slate-900 text-white border-slate-950',
     stroke: '#0f172a',
     fill: 'rgba(15, 23, 42, 0.06)',
@@ -470,7 +488,7 @@ export const FloorplanEditor: React.FC<FloorplanEditorProps> = ({
                 } ${isSelected ? 'ring-2 ring-offset-2 ring-blue-600 z-20' : 'z-10'}`}
               >
                 <span className="font-mono">
-                  {node.role === 'mac-mini-hub' ? 'M4' : 'C6'}
+                  {node.role === 'mac-mini-hub' ? (node.label.startsWith('DGX') ? 'GB10' : 'M4') : node.role === 'ip-camera' ? 'CAM' : node.role === 'vision-jetson' ? 'JTN' : 'C6'}
                 </span>
                 <span className="hidden sm:inline max-w-[120px] truncate">
                   {node.label}

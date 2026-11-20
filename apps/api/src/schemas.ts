@@ -18,6 +18,9 @@ export const SpaceConfigSchema = z.object({
     queueForecasting: z.boolean(),
     adaptiveAtmosphere: z.boolean(),
     equipmentHealth: z.boolean(),
+    cameraVision: z.boolean().optional(),
+    staffless: z.boolean().optional(),
+    lossPrevention: z.boolean().optional(),
   }),
   targets: z.object({
     dailyFootfall: z.number().int().nonnegative(),
@@ -64,6 +67,7 @@ export const SensorNodeSchema = z.object({
   role: z.enum([
     'zone-mmwave', 'entrance-counter', 'atmosphere-env', 'equipment-ct', 'mac-mini-hub',
     'shelf-weight', 'chiller-temp', 'people-counter', 'lighting-control', 'esl-gateway',
+    'ip-camera', 'vision-jetson', 'door-access',
   ]),
   xPercent: z.number().min(0).max(100),
   yPercent: z.number().min(0).max(100),
