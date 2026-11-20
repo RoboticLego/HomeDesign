@@ -419,7 +419,7 @@ export default function App() {
       <footer className="border-t border-slate-200 bg-white mt-12">
         <div className="max-w-[1440px] mx-auto px-6 lg:px-10 py-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
           <span>
-            SpatialForge · XIAO ESP32C6 + Apple Mac mini Spatial Configurator
+            SpatialForge · AI from bits to atoms
           </span>
           <div className="flex items-center gap-6">
             <button

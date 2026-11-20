@@ -1,5 +1,17 @@
 import React, { useState } from 'react';
-import { ArrowRight, Cpu, Layers, SlidersHorizontal } from 'lucide-react';
+import {
+  ArrowRight,
+  BedDouble,
+  Camera,
+  Cpu,
+  Layers,
+  PencilRuler,
+  ShieldCheck,
+  SlidersHorizontal,
+  Store,
+  TrendingUp,
+  Wrench,
+} from 'lucide-react';
 import { SPACE_PRESETS } from '../data/presets';
 import { buildCalculationResult } from '@shopdesign/engine';
 import { SpaceConfigInput, SpacePreset } from '@shopdesign/engine';
@@ -28,13 +40,13 @@ export const PresetsOverview: React.FC<PresetsOverviewProps> = ({
           <div className="lg:col-span-6 flex flex-col justify-between py-2 space-y-8">
             <div className="space-y-5">
               <p className="text-xs font-medium text-blue-600 tracking-wide">
-                XIAO ESP32C6 + Apple Mac mini Spatial Configurator
+                From bits to atoms · AI that designs, builds and runs real shops
               </p>
               <h1 className="font-display text-4xl lg:text-5xl font-bold tracking-tight text-slate-900 leading-[1.1] text-balance">
-                Turn physical floorplans into hardware layouts and Visual4Story scenes
+                Turn a shop brief into a working smart space
               </h1>
               <p className="text-base lg:text-lg text-slate-600 leading-relaxed max-w-xl">
-                Size 24GHz mmWave edge nodes, isolate urban RF interference over Thread, compute a live Bill of Materials for your Mac mini hub, and export structured storyboard prompts directly to Visual4Story.
+                Describe your space and goals. The planner lays out zones, fixtures and products, sizes XIAO sensor nodes and camera AI, picks a Mac mini or DGX Spark hub, and prices the hardware with an ROI estimate. Then the design is installed and runs in the shop.
               </p>
             </div>
 
@@ -99,16 +111,16 @@ export const PresetsOverview: React.FC<PresetsOverviewProps> = ({
               24GHz mmWave Radar
             </div>
             <p className="text-xs text-slate-600 leading-relaxed">
-              Static seated occupancy and micro-motion detection without optical cameras.
+              Occupancy and dwell time without cameras, where cameras aren't wanted.
             </p>
           </div>
           <div className="p-5 space-y-1.5">
             <div className="text-xs font-medium text-slate-500">On-Premise Compute</div>
             <div className="font-display text-base font-semibold text-slate-900">
-              Apple Mac mini M4
+              Mac mini or DGX Spark
             </div>
             <p className="text-xs text-slate-600 leading-relaxed">
-              16GB to 24GB unified memory hosting Home Assistant, MQTT, and Ollama.
+              Home Assistant, MQTT and local AI models in the shop. The Spark adds GPU camera AI.
             </p>
           </div>
           <div className="p-5 space-y-1.5">
@@ -122,6 +134,8 @@ export const PresetsOverview: React.FC<PresetsOverviewProps> = ({
           </div>
         </div>
       </section>
+
+      <BitsToAtoms onStartWizard={onStartWizard} />
 
       {/* Preset Templates */}
       <section className="space-y-6">
@@ -230,3 +244,175 @@ export const PresetsOverview: React.FC<PresetsOverviewProps> = ({
     </div>
   );
 };
+
+// ---------------------------------------------------------------------------
+// "From bits to atoms": how AI goes from a brief to a shop that runs itself.
+// Status labels must match docs/plan_02.md. Update them as phases ship so the
+// page never claims a feature that isn't built.
+// ---------------------------------------------------------------------------
+
+type StageStatus = 'live' | 'built' | 'planner' | 'soon';
+
+const STATUS_LABEL: Record<StageStatus, { text: string; className: string }> = {
+  live: { text: 'Live', className: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+  built: { text: 'Built · field test next', className: 'bg-blue-50 text-blue-700 border-blue-200' },
+  planner: { text: 'In the planner · edge stack coming', className: 'bg-amber-50 text-amber-800 border-amber-200' },
+  soon: { text: 'Coming soon', className: 'bg-slate-100 text-slate-600 border-slate-200' },
+};
+
+const StatusBadge: React.FC<{ status: StageStatus }> = ({ status }) => (
+  <span
+    className={`inline-flex items-center px-2 py-0.5 text-[11px] font-medium border rounded-full whitespace-nowrap ${STATUS_LABEL[status].className}`}
+  >
+    {STATUS_LABEL[status].text}
+  </span>
+);
+
+const STAGES: {
+  step: string;
+  title: string;
+  icon: React.ElementType;
+  body: string;
+  status: StageStatus;
+}[] = [
+  {
+    step: '01',
+    title: 'Design',
+    icon: PencilRuler,
+    body: 'Post a brief. The engine drafts zones, fixtures, merchandising and a costed device plan, and designers turn it into proposals.',
+    status: 'live',
+  },
+  {
+    step: '02',
+    title: 'Install',
+    icon: Wrench,
+    body: 'The accepted plan becomes ready-to-flash XIAO configs, a hub stack and an installation checklist. The hub enrolls itself and reports its health.',
+    status: 'built',
+  },
+  {
+    step: '03',
+    title: 'Operate',
+    icon: Camera,
+    body: 'Jetson nodes analyse the cameras on site, and the hub runs door access, self-checkout and restock alerts. Video never leaves the shop.',
+    status: 'planner',
+  },
+  {
+    step: '04',
+    title: 'Improve',
+    icon: TrendingUp,
+    body: 'Footfall, dwell time and conversion are measured against the ROI the design promised, so the next change is based on data.',
+    status: 'soon',
+  },
+];
+
+const BitsToAtoms: React.FC<{ onStartWizard: () => void }> = ({ onStartWizard }) => (
+  <section className="space-y-8" aria-labelledby="bits-to-atoms-heading">
+    <div className="max-w-3xl space-y-3">
+      <p className="text-xs font-medium text-blue-600 tracking-wide">From bits to atoms</p>
+      <h2
+        id="bits-to-atoms-heading"
+        className="font-display text-3xl font-semibold text-slate-900 tracking-tight text-balance"
+      >
+        AI shouldn't stop at the screen
+      </h2>
+      <p className="text-base text-slate-600 leading-relaxed">
+        Most AI ends with a document. Here it carries on: from a brief, to a design, to sensors and
+        cameras on the wall, to a shop that runs with fewer staff. The thinking happens on a hub inside
+        the shop, so it keeps working offline and guest data stays private.
+      </p>
+    </div>
+
+    {/* Four stages */}
+    <ol className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      {STAGES.map(({ step, title, icon: Icon, body, status }) => (
+        <li key={step} className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center justify-center w-9 h-9 rounded-lg bg-slate-900 text-white">
+              <Icon className="w-4 h-4" aria-hidden="true" />
+            </span>
+            <span className="font-mono text-xs text-slate-400 tabular-nums">{step}</span>
+          </div>
+          <h3 className="font-display text-lg font-semibold text-slate-900">{title}</h3>
+          <p className="text-sm text-slate-600 leading-relaxed flex-1">{body}</p>
+          <div>
+            <StatusBadge status={status} />
+          </div>
+        </li>
+      ))}
+    </ol>
+
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      {/* Hub tiers */}
+      <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+        <div className="space-y-1">
+          <h3 className="font-display text-lg font-semibold text-slate-900">Two sizes of on-site AI hub</h3>
+          <p className="text-sm text-slate-600">The planner picks the hub for you, based on what the shop needs to do.</p>
+        </div>
+        <div className="space-y-4">
+          <div className="flex gap-3">
+            <Cpu className="w-5 h-5 mt-0.5 text-slate-500 shrink-0" aria-hidden="true" />
+            <div className="space-y-0.5">
+              <div className="text-sm font-semibold text-slate-900">Apple Mac mini</div>
+              <p className="text-sm text-slate-600">
+                Staffed shops and cafés: sensors, Home Assistant and a local language model.
+              </p>
+            </div>
+          </div>
+          <div className="flex gap-3">
+            <Cpu className="w-5 h-5 mt-0.5 text-slate-900 shrink-0" aria-hidden="true" />
+            <div className="space-y-0.5">
+              <div className="text-sm font-semibold text-slate-900">NVIDIA DGX Spark</div>
+              <p className="text-sm text-slate-600">
+                Staffless shops, loss prevention, or more than 8 cameras: combines events from every Jetson
+                and runs larger models on a GPU.
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Hotel use case */}
+      <div className="lg:col-span-7 bg-slate-900 text-white rounded-xl p-6 flex flex-col gap-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h3 className="font-display text-lg font-semibold">First market: hotels for travellers</h3>
+          <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-medium border border-white/25 rounded-full text-white/80">
+            Coming soon
+          </span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="flex gap-3">
+            <BedDouble className="w-5 h-5 mt-0.5 text-white/70 shrink-0" aria-hidden="true" />
+            <p className="text-sm text-white/80 leading-relaxed">
+              <span className="font-semibold text-white">In-room smart cabinets.</span> Unlock with your key
+              card, take what you need, and it's added to your room bill.
+            </p>
+          </div>
+          <div className="flex gap-3">
+            <Store className="w-5 h-5 mt-0.5 text-white/70 shrink-0" aria-hidden="true" />
+            <p className="text-sm text-white/80 leading-relaxed">
+              <span className="font-semibold text-white">24-hour lobby mini-market.</span> Self-checkout,
+              door access and restock lists for housekeeping, with no one at the till.
+            </p>
+          </div>
+        </div>
+        <div className="flex gap-3 pt-4 border-t border-white/15">
+          <ShieldCheck className="w-5 h-5 mt-0.5 text-emerald-300 shrink-0" aria-hidden="true" />
+          <p className="text-sm text-white/80 leading-relaxed">
+            Privacy by design: no cameras in guest rooms, cabinet cameras see only the shelves, and video
+            is analysed on site and never uploaded.
+          </p>
+        </div>
+        <div>
+          <button
+            type="button"
+            onClick={onStartWizard}
+            className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-slate-900 bg-white hover:bg-slate-100 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+          >
+            <span>Plan a space</span>
+            <ArrowRight className="w-4 h-4" aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+    </div>
+  </section>
+);
