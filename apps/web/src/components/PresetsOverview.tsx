@@ -13,6 +13,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { AUTONOMOUS_PRESETS, SPACE_PRESETS } from '../data/presets';
+import { ExitMonitoringUseCase } from './ExitMonitoringUseCase';
 import { buildCalculationResult } from '@shopdesign/engine';
 import { SpaceConfigInput, SpacePreset } from '@shopdesign/engine';
 
@@ -185,6 +186,8 @@ export const PresetsOverview: React.FC<PresetsOverviewProps> = ({
           ))}
         </div>
       </section>
+
+      <ExitMonitoringUseCase onStartWizard={onStartWizard} />
     </div>
   );
 };
