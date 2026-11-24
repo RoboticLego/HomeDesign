@@ -102,7 +102,39 @@ The first target market: mid-range hotels selling food and essentials to travell
 
 Work: a "Hotel" space type in the engine (cabinets per room, lobby market), room-bill integration with the hotel's property management system (PMS), and housekeeping restock lists.
 
-### 5.5 Intelligence and results (carried over from Plan 01)
+### 5.5 Exit monitoring with Wi-Fi micro-cameras (not started) — new
+
+_Added 2026-11-24._ A loss-prevention variant for staffed shops: small Wi-Fi cameras spread across the shop watch for concealment gestures, and staff get an alert when a flagged shopper heads for the exit without paying. It builds on 5.1–5.3 (`lossPrevention`, vision nodes, the review queue); what's new is cheap **Wi-Fi micro-cameras** instead of only wired IP cameras.
+
+**How it works**
+
+| Step | Where | What |
+|---|---|---|
+| 1. Capture | Micro-cameras (e.g. XIAO ESP32-S3 Sense, ~£15) or small Wi-Fi IP cameras | Stream low-resolution video (MJPEG or RTSP, about 1–2 Mbps each) over the shop's **camera Wi-Fi**: its own SSID/VLAN, never the till or guest network. No analysis on the camera: these boards can't run pose models. |
+| 2. Detect | Vision node (Jetson; DGX Spark for large shops) | Person detection and tracking across cameras, body-pose estimation, and a short-window action model for concealment (hand to pocket or bag, item picked up and not seen again). |
+| 3. Decide | Hub | **Exit-zone rule:** a shopper flagged in step 2 who reaches the exit zone without passing the checkout zone raises an alert. A gesture alone is only logged, not alerted. |
+| 4. Alert | Staff phone (and the review queue in 5.3) | A 5–10 s clip and the zone. Staff review it and respond by **offering help**, never by accusing. Each alert is marked *confirmed*, *false alarm* or *unclear*. |
+
+**Rules (built in, not optional)**
+
+- **Alert, never accuse.** The system never acts on its own: no locking doors, no announcements, no lists of people. A person reviews every alert.
+- **No face recognition and no identification.** Tracking uses body pose and position only, and track ids are dropped when the person leaves. Faces are biometric data under UK GDPR, so we don't process them for identification.
+- **No emotion or "suspicious person" scoring:** only actions involving goods are scored. This also keeps us clear of the EU AI Act's banned uses.
+- **Video stays in the shop.** Clips stay on the hub for 30 days (longer only for an incident marked *confirmed*), every viewing is logged, and only counts reach the platform (alerts, confirmed, false alarms).
+- **Before installing:** a DPIA, signs at the entrance and by the cameras, and a staff guide for responding to alerts. The platform provides templates; the retailer is the data controller.
+- **Measured accuracy.** The confirmed/false-alarm marks give each shop its real precision, and the alert threshold is tuned per shop. If false alarms stay above an agreed rate (e.g. 1 in 3), the shop drops to log-only.
+
+**Work**
+
+- **Engine:** a `wifi-microcam` node type and an `exit-zone` role; coverage cones that must cover the exit, checkout and high-risk aisles; camera-Wi-Fi capacity (roughly 10–20 cameras per access point) and access points in the parts list; a ROI line for shrinkage reduction, using planning assumptions labelled as estimates.
+- **Edge:** a micro-camera firmware (ESPHome `esp32_camera` or a small Arduino sketch) with its own camera-network login; in the `vision` container (5.2), multi-camera tracking, pose estimation, the concealment model and the exit-zone rule, publishing `vision/alert` events over MQTT/TLS.
+- **Platform and web:** staff alert delivery (web push first, later via Clawix in Phase 6), the review queue with the three outcomes, per-shop precision on the results dashboard, and DPIA, signage and staff-guide templates.
+
+**Testing with the hardware we have:** the Jetson Nano 4 GB (2 cameras) with a USB webcam or a phone acting as an IP camera, filming staged scenes (pocketing, putting an item back, ordinary browsing), to build the tracking and exit-zone logic. Then buy one or two XIAO ESP32-S3 Sense boards for the micro-camera itself.
+
+**Done when** a test shop runs a week with micro-cameras at the exit and two aisles, every alert reaches a staff phone with a clip, every alert gets marked, and the measured precision and recall are reported against the staged test set.
+
+### 5.6 Intelligence and results (carried over from Plan 01)
 
 - **Gemini:** turn free-text goals into a structured brief, summarise notes, suggest layouts. _Many of these move into Clawix agents (Phase 6), with Gemini as one of the model providers they can use._
 - **Results dashboard:** footfall, dwell time, conversion and actual ROI against the design's estimate.
@@ -179,6 +211,8 @@ Anything that spends money, changes a design or contacts a third party needs a p
 | Where Clawix runs | One platform-hosted Clawix for all clients | One per hotel or shop chain, on its DGX Spark |
 | Agent models | Local (Ollama/vLLM) for personal data; cloud for the rest | All local on the Spark; all cloud |
 | Clawix version | Pin a tested release in our fork | Follow upstream `main` |
+| Exit-monitoring cameras (5.5) | XIAO ESP32-S3 Sense with our own firmware | Off-the-shelf Wi-Fi IP cameras (RTSP, better image, less control); a mix |
+| Concealment model (5.5) | Pose estimation plus our own action model, trained on staged clips | A licensed commercial model; vision-language model on the Spark checking clips |
 
 ## Risks
 
@@ -188,6 +222,8 @@ Anything that spends money, changes a design or contacts a third party needs a p
 | Clawix's licence: the README shows an MIT badge, but the repo has no `LICENSE` file (checked 2026-11-20) | Confirm the licence with the maintainers before commercial use |
 | An agent does more than intended | Scoped tokens, approval for money and design changes, token budgets, audit logs |
 | Cameras in hotels | No cameras in guest rooms; cabinet cameras see only the shelves; signs and a DPIA (data protection impact assessment) for the lobby |
+| Exit monitoring wrongly flags innocent shoppers (5.5) | Alert only at the exit, a person reviews every clip, staff offer help rather than accuse, precision measured per shop, log-only mode if false alarms stay high |
+| Micro-cameras as a weak point on the network | Separate camera Wi-Fi (SSID/VLAN), per-camera logins, no access from the internet, and video goes only to the vision node |
 | Staffless safety | Fail-safe locks, a hard-wired exit button, remote assistance, no age-restricted goods without remote ID checks |
 
 ## Notes
